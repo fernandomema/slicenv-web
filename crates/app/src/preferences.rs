@@ -875,6 +875,9 @@ impl Workspace {
                     .child(
                         ui::ghost_button("mcp-token-new", None, "Згенерувати новий").on_click(
                             cx.listener(|ws, _, window, cx| {
+                                #[cfg(target_arch = "wasm32")]
+                                let _ = (&ws, &window, &cx);
+                                #[cfg(not(target_arch = "wasm32"))]
                                 match mcp::http::token(
                                     &Preferences::path().with_file_name("mcp-token"),
                                     true,

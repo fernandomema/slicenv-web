@@ -235,10 +235,18 @@ impl Workspace {
         } else {
             "Вибрати теку бібліотеки"
         };
+        #[cfg(target_arch = "wasm32")]
+        {
+            // У браузері немає тек: бібліотека — віртуальна ФС, файли додає «Відкрити».
+            let _ = (title, add, window, cx);
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         let dialog = rfd::AsyncFileDialog::new()
             .set_title(crate::i18n::tr(title))
             .set_directory(&self.library_dir)
             .set_parent(window);
+        #[cfg(not(target_arch = "wasm32"))]
         cx.spawn_in(window, async move |this, cx| {
             let Some(folder) = dialog.pick_folder().await else {
                 return;

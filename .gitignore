@@ -22,3 +22,4 @@ connect.py
 /packaging/flatpak/cargo-sources.json
 /packaging/flatpak/app.borys.slicenv.ci.yml
 crates/web/www/pkg
+/target-web

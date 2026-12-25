@@ -1353,7 +1353,7 @@ pub fn spawn_cloud() -> (CloudLink, CloudShutdown) {
     let (ui_tx, ui_rx) = async_mpsc::unbounded();
     let stopping = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     // Для тестових запусків інтерфейсу: без другого агента поруч із робочим.
-    if paths::env("SLICENV_CLOUD_OFF").is_some() {
+    if cfg!(target_arch = "wasm32") || paths::env("SLICENV_CLOUD_OFF").is_some() {
         // `SLICENV_FAKE_CLOUD=cloud-off|login|no-server|connecting` — показати стан хмари без
         // мережі й плагіна (перевірка інтерфейсу).
         let phase = match paths::env("SLICENV_FAKE_CLOUD").as_deref().and_then(|v| v.to_str()) {

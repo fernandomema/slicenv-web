@@ -696,6 +696,7 @@ struct Filter {
     skipped: Vec<PathBuf>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub struct Watch {
     watcher: notify::RecommendedWatcher,
     watched: HashSet<PathBuf>,
@@ -703,6 +704,7 @@ pub struct Watch {
     filter: Arc<Mutex<Filter>>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Watch {
     pub fn new() -> notify::Result<(Self, async_channel::Receiver<()>)> {
         use notify::{
@@ -780,6 +782,18 @@ impl Watch {
             }
         }
     }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub struct Watch;
+
+/// shortcut: у браузері немає стеження за файловою системою; бібліотека оновлюється вручну.
+#[cfg(target_arch = "wasm32")]
+impl Watch {
+    pub fn new() -> Result<(Self, async_channel::Receiver<()>), String> {
+        Err("файлове стеження недоступне у браузері".into())
+    }
+    pub fn sync(&mut self, _roots: &[PathBuf], _scan: &Scan) {}
 }
 
 #[cfg(test)]

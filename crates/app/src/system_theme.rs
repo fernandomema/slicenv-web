@@ -385,6 +385,15 @@ pub enum Event {
 
 /// Запускає фонові спостерігачі: опитування теми Omarchy кожні 2 с і підписку на портал.
 /// Потоки завершуються, щойно приймач закрито.
+#[cfg(target_arch = "wasm32")]
+pub fn spawn_watchers() -> async_channel::Receiver<Event> {
+    // У браузері немає ні порталу, ні Omarchy; відправник живе вічно, щоб приймач не закрився.
+    let (tx, rx) = async_channel::unbounded();
+    std::mem::forget(tx);
+    rx
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn spawn_watchers() -> async_channel::Receiver<Event> {
     let (tx, rx) = async_channel::unbounded();
     let omarchy = tx.clone();

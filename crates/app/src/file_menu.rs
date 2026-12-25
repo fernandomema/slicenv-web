@@ -437,7 +437,29 @@ pub fn prompt_open(
             .add_filter(crate::i18n::tr("Усі файли (*.*)"), &["*"]);
     }
     // Без дескриптора (`set_parent` його лише пробує взяти) діалог просто не модальний.
-    dialog = dialog.set_parent(window);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        dialog = dialog.set_parent(window);
+    }
+    #[cfg(target_arch = "wasm32")]
+    let _ = window;
+    #[cfg(target_arch = "wasm32")]
+    return async move {
+        // Браузер не дає шляхів: файл читається в памʼять і кладеться у віртуальну ФС.
+        let handles = if multiple {
+            dialog.pick_files().await.unwrap_or_default()
+        } else {
+            dialog.pick_file().await.into_iter().collect()
+        };
+        let mut out = Vec::new();
+        for handle in handles {
+            let path = PathBuf::from("/upload").join(handle.file_name());
+            paths::vfs::put(&path, handle.read().await);
+            out.push(path);
+        }
+        out
+    };
+    #[cfg(not(target_arch = "wasm32"))]
     async move {
         if multiple {
             dialog

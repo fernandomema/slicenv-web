@@ -66,12 +66,14 @@ pub fn wait_stable(path: &Path, step: Duration, limit: Duration) -> Option<Stamp
 }
 
 /// `notify`-стеження за теками файлів-джерел; подія шле в канал змінений файл зі списку.
+#[cfg(not(target_arch = "wasm32"))]
 pub struct Watch {
     watcher: notify::RecommendedWatcher,
     dirs: HashSet<PathBuf>,
     files: Arc<Mutex<BTreeSet<PathBuf>>>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Watch {
     pub fn new() -> notify::Result<(Self, async_channel::Receiver<PathBuf>)> {
         use notify::{
@@ -139,6 +141,17 @@ impl Watch {
             }
         }
     }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub struct Watch;
+
+#[cfg(target_arch = "wasm32")]
+impl Watch {
+    pub fn new() -> Result<(Self, async_channel::Receiver<PathBuf>), String> {
+        Err("файлове стеження недоступне у браузері".into())
+    }
+    pub fn set_files(&mut self, _files: &BTreeSet<PathBuf>) {}
 }
 
 /// Стан стеження в `Workspace`.

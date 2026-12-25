@@ -1,4 +1,6 @@
 //! Product-owned environment compatibility and one-time XDG directory migration.
+pub mod vfs;
+
 use std::{
     ffi::OsString,
     fs, io,

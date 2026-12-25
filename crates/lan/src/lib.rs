@@ -9,13 +9,22 @@
 //!
 //! Робота з принтером: [`LanClient`] (статус, керування, команда друку),
 //! [`ftps::upload`] (файл на принтер), [`camera::CameraStream`] (A1/P1).
+#[cfg(not(target_arch = "wasm32"))]
 pub mod camera;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod discovery;
+#[cfg(target_arch = "wasm32")]
+mod web;
+#[cfg(target_arch = "wasm32")]
+pub use web::{camera, discovery, ftps, mqtt, tls};
 pub mod error;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod ftps;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod mqtt;
 pub mod print;
 pub mod store;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod tls;
 
 use std::{

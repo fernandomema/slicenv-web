@@ -38,6 +38,10 @@ mod packages;
 mod panel_cache;
 mod pattern_icons;
 mod preferences;
+#[cfg(not(target_arch = "wasm32"))]
+mod mcp;
+#[cfg(target_arch = "wasm32")]
+#[path = "mcp_web.rs"]
 mod mcp;
 mod prepare;
 mod printer_block;

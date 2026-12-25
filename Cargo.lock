@@ -198,6 +198,7 @@ dependencies = [
  "futures",
  "gcode",
  "geometry",
+ "getrandom 0.2.17",
  "glam",
  "gpui-component",
  "gpui-kit-assets",
@@ -220,6 +221,8 @@ dependencies = [
  "sys-locale",
  "tempfile",
  "viewer",
+ "wasm-bindgen-futures",
+ "web-sys",
  "winresource",
  "zip",
 ]

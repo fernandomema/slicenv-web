@@ -12,13 +12,14 @@ path = "src/main.rs"
 
 [dependencies]
 paths.workspace = true
+geometry = { path = "../geometry" }
+lan.workspace = true
 serde.workspace = true
 tempfile.workspace = true
 anyhow.workspace = true
 gpui.workspace = true
 gpui-component.workspace = true
 gpui-kit-assets.workspace = true
-gpui_platform.workspace = true
 image = { workspace = true, features = ["jpeg"] }
 viewer.workspace = true
 slicer.workspace = true
@@ -26,18 +27,14 @@ serde_json.workspace = true
 settings.workspace = true
 gcode.workspace = true
 cloud.workspace = true
-lan.workspace = true
 moonraker.workspace = true
 project.workspace = true
 glam.workspace = true
 futures.workspace = true
 zip.workspace = true
-geometry = { path = "../geometry" }
 
-mcp = { path = "../mcp" }
 async-channel = "2"
 # Стеження за теками бібліотеки (уже в дереві залежностей через gpui).
-notify = "8.2"
 
 sha2 = "0.10"
 # System locale for the language of a first start (already in the tree through gpui).
@@ -45,11 +42,22 @@ sys-locale = "0.3"
 # Системний діалог відкриття з фільтром типів (у gpui PathPromptOptions фільтрів немає).
 # Windows — IFileOpenDialog, macOS — NSOpenPanel, Linux — xdg-desktop-portal через
 # libdbus (dlopen), без GTK і без другої копії ashpd.
-rfd = { version = "0.17.2", default-features = false, features = ["xdg-portal", "wayland"] }
 sha1 = "0.10"
 
 # Портал оформлення (color-scheme, accent-color). ashpd уже тягне gpui-component з тими ж
 # фічами, тож це не додає нових крейтів.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rfd = { version = "0.17.2", default-features = false, features = ["xdg-portal", "wayland"] }
+mcp = { path = "../mcp" }
+notify = "8.2"
+gpui_platform.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.10", default-features = false }
+rfd = "0.17.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["Window", "Document", "HtmlCanvasElement"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { version = "0.13", default-features = false, features = ["settings", "async-io"] }
 
