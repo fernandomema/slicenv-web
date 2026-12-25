@@ -60,11 +60,13 @@ impl Cloud {
         for (k, v) in if connect { CONNECT_HEADERS } else { HEADERS } {
             req = req.set(k, v);
         }
+        // Same as the working CRM client: JSON content-type and accept on every call.
+        req = req.set("accept", "application/json").set("content-type", "application/json");
         if let Some(t) = token {
             req = req.set("authorization", &format!("Bearer {t}"));
         }
         let resp = match body {
-            Some(b) => req.set("content-type", "application/json").send_string(&b.to_string()),
+            Some(b) => req.send_string(&b.to_string()),
             None => req.call(),
         };
         let text = match resp {
@@ -102,18 +104,32 @@ impl Cloud {
 
     /// Step 1 of the e-mail code login: Bambu mails a code.
     pub fn send_code(&self, email: &str) -> Result<()> {
-        self.call("POST", "/v1/user-service/user/sendemail/code", None, Some(&json!({"email": email, "type": "codeLogin"})), false)?;
+        let email = email.trim();
+        if !email.contains('@') {
+            bail!("Enter a valid e-mail address.");
+        }
+        self.call("POST", "/v1/user-service/user/sendemail/code", None, Some(&json!({"email": email, "type": "codeLogin"})), false)
+            .map_err(|e| anyhow::anyhow!("Could not send the code: {e}"))?;
         Ok(())
     }
 
     pub fn login_code(&self, email: &str, code: &str) -> Result<()> {
-        let r = self.call("POST", "/v1/user-service/user/login", None, Some(&json!({"account": email, "code": code})), false)?;
-        self.adopt(r["accessToken"].as_str().context("wrong or expired code")?)
+        let (email, code) = (email.trim(), code.split_whitespace().collect::<String>());
+        if email.is_empty() || code.is_empty() {
+            bail!("E-mail and code are both required (e-mail empty: {}, code empty: {}).", email.is_empty(), code.is_empty());
+        }
+        let r = self
+            .call("POST", "/v1/user-service/user/login", None, Some(&json!({"account": email, "code": code})), false)
+            .map_err(|e| anyhow::anyhow!("Login with code failed: {e}. The code may be wrong or expired (each Send code invalidates the previous one); request a new one, or paste an access token instead."))?;
+        self.adopt(r["accessToken"].as_str().context("Login with code: no access token in the reply (wrong or expired code); request a new code")?)
     }
 
     /// A token the user copied from their own browser session.
     pub fn adopt(&self, token: &str) -> Result<()> {
-        let pref = self.call("GET", "/v1/design-user-service/my/preference", Some(token), None, false)?;
+        let token = token.trim();
+        let pref = self
+            .call("GET", "/v1/design-user-service/my/preference", Some(token), None, false)
+            .map_err(|e| anyhow::anyhow!("Token validation failed: {e}"))?;
         let uid = match &pref["uid"] {
             Value::String(s) => s.clone(),
             Value::Number(n) => n.to_string(),

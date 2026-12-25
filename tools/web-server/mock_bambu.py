@@ -23,6 +23,11 @@ class H(BaseHTTPRequestHandler):
             client=self.headers.get("x-bbl-client-type"), size=len(body),
             json=(json.loads(body) if body[:1] == b"{" else None))
         out = {}
+        j = json.loads(body) if body[:1] == b"{" else {}
+        bad = path.endswith("/user/login") and (not str(j.get("account", "")).strip() or not str(j.get("code", "")).strip() or j.get("code") != str(j.get("code")).strip() or j.get("account") != str(j.get("account")).strip() or "json" not in (self.headers.get("content-type") or ""))
+        if bad:
+            data = b'{"code":400,"error":"The server cannot or will not process the request due to something that is perceived to be a client error."}'
+            self.send_response(400); self.send_header("content-type", "application/json"); self.send_header("content-length", str(len(data))); self.end_headers(); self.wfile.write(data); return
         if path.endswith("/my/preference"): out = {"uid": 12345}
         elif path.endswith("/user/login"): out = {"accessToken": "MOCKTOKEN"}
         elif path.endswith("/user/bind"): out = {"devices": [{"dev_id": "01P00A000000000", "name": "A1 mock", "online": True, "dev_product_name": "A1", "dev_access_code": "LANSECRET"}]}
