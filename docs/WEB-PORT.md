@@ -238,3 +238,20 @@ after they happen, only when the synced subset changed. Network errors only log 
 What syncs (`paths::vfs::snapshot_sync`): every persistent VFS file of at most 1 MB (config: preferences, wizard
 state, engines.json, user presets, ...), total at most 4 MB (otherwise nothing is synced). Never synced: `/web-engine`,
 `/tmp`, `/download`, `/upload`, `.cache`, bigger files. File deletions are not propagated.
+
+## CRM account and `connect_server` -2 (diagnosis)
+
+Observed in production: signing in with e-mail code works (`connect_server` ok) but "Use the CRM Bambu account" signs in
+(`login_with_tokens` ok) and then `connect_server` fails with -2 (CONNECT_FAILED). TLS/TCP to the broker is fine, so the
+difference is the session shape: the CRM only stores the access token, so the plugin gets an empty refresh token and
+`refresh_expires_in` 0, unlike an e-mail login (real refresh token and both expiries). Most likely the plugin refuses
+to open the MQTT connection with such a session. Applied (cheap, unverified without a real token): the real remaining
+`expires_in` from the CRM and `refresh_expires_in` = `expires_in` (never 0). If -2 persists the CRM must also store
+`refreshToken` and `refreshExpiresIn` at login (`bambu/cloud.ts` drops them today) and return them from
+`/api/internal/bambu-token` as `refresh_token` and `refresh_expires_in` (seconds left); the server then passes them to the plugin.
+
+Behaviour now: a connect failure no longer discards the session (the sign-in is kept, the note says
+"signed in but could not connect to the Bambu server (connect_server, code -2)", status `connected` is the real
+state), `connect_server` is retried 3 times, and `need_login` retries it on the next use.
+`SLICENV_DEBUG_CLOUD=1` logs the steps and codes (token received with its expiry, login ok, each connect attempt,
+DNS/TCP probe of the broker on failure); never tokens, ids or e-mails.

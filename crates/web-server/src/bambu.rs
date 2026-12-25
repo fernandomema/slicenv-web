@@ -22,6 +22,30 @@ use serde_json::{Value, json};
 use crate::legacy_cloud::PrintOptions;
 
 const COUNTRY: &str = "US";
+
+/// `SLICENV_DEBUG_CLOUD=1` logs the steps of the sign-in/connect flow with plugin codes. Never tokens, ids or e-mails.
+fn debug_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("SLICENV_DEBUG_CLOUD").is_ok_and(|v| !v.is_empty() && v != "0"))
+}
+macro_rules! dbg_cloud {
+    ($($t:tt)*) => { if debug_on() { eprintln!("cloud-debug: {}", format!($($t)*)); } };
+}
+
+/// DNS and TCP to the broker from this process: tells network problems from plugin ones.
+fn probe_broker() {
+    use std::net::{TcpStream, ToSocketAddrs};
+    let host = "us.mqtt.bambulab.com:8883";
+    match host.to_socket_addrs() {
+        Ok(addrs) => {
+            for a in addrs {
+                let ok = TcpStream::connect_timeout(&a, Duration::from_secs(5)).is_ok();
+                dbg_cloud!("broker {} {host}: tcp {}", if a.is_ipv6() { "ipv6" } else { "ipv4" }, if ok { "ok" } else { "FAILED" });
+            }
+        }
+        Err(e) => dbg_cloud!("broker dns for {host} failed: {e}"),
+    }
+}
 const PRINTER_LIST_TTL: Duration = Duration::from_secs(45);
 
 enum Cmd {
@@ -172,6 +196,7 @@ impl Worker {
         *self.info.lock().unwrap() = json!({
             "backend": "plugin",
             "logged_in": self.logged_in(),
+            "connected": self.live.as_ref().is_some_and(|l| l.client.is_server_connected().unwrap_or(false)),
             "plugin": {
                 "state": state,
                 "version": plugin.as_ref().and_then(|p| p.version.clone()),
@@ -212,13 +237,38 @@ impl Worker {
         Ok(())
     }
 
+    /// `connect_server` with retries. The plugin answers -2 (CONNECT_FAILED) when its MQTT connection to the
+    /// broker fails; the error says which step failed instead of a cryptic 502.
     fn connect(&mut self) -> Result<()> {
         let live = self.live.as_mut().context("plugin not loaded")?;
-        live.client.connect_server()?;
+        let mut last = None;
+        for attempt in 1..=3 {
+            match live.client.connect_server() {
+                Ok(()) => {
+                    last = None;
+                    break;
+                }
+                Err(e) => {
+                    dbg_cloud!("connect_server attempt {attempt}: {e:#}");
+                    last = Some(e);
+                    std::thread::sleep(Duration::from_secs(2));
+                }
+            }
+        }
+        if let Some(e) = last {
+            if debug_on() {
+                probe_broker();
+            }
+            return Err(match cloud::PluginError::code_of(&e) {
+                Some(code) => anyhow::anyhow!("the Bambu plugin signed in but could not connect to the Bambu server (connect_server, code {code}); printing needs that connection"),
+                None => e,
+            });
+        }
         let deadline = Instant::now() + Duration::from_secs(15);
         while !live.client.is_server_connected()? && Instant::now() < deadline {
             let _ = live.events.recv_timeout(Duration::from_millis(100));
         }
+        dbg_cloud!("server connected: {}", live.client.is_server_connected().unwrap_or(false));
         Ok(())
     }
 
@@ -246,9 +296,10 @@ impl Worker {
         let v: Value = serde_json::from_str(&reply.into_string().unwrap_or_default()).map_err(|_| anyhow::anyhow!("unexpected reply from the CRM"))?;
         let token = v["token"].as_str().filter(|t| !t.is_empty()).context("unexpected reply from the CRM")?.to_owned();
         let expires_in = v["expires_in"].as_f64().unwrap_or(7_776_000.0);
+        dbg_cloud!("crm token received (expires_in {expires_in:.0}s)");
         // shortcut: the CRM keeps no refresh token, so when it expires the plugin session ends; the next
         // auto/click re-reads the CRM, which needs its own sign-in renewed.
-        self.login_with(&Tokens { access_token: token, refresh_token: String::new(), expires_in, refresh_expires_in: 0.0 })
+        self.login_with(&Tokens { access_token: token, refresh_token: String::new(), expires_in, refresh_expires_in: expires_in })
     }
 
     fn login_with(&mut self, tokens: &Tokens) -> Result<()> {
@@ -260,10 +311,15 @@ impl Worker {
         let (client, events) = Client::load(options).context("loading the Bambu network plugin")?;
         client.start()?;
         client.login_with_tokens(tokens).context("the plugin did not accept the sign-in")?;
+        dbg_cloud!("login_with_tokens ok");
         self.live = Some(Live { client, events });
         self.plugin_error = None;
         self.printers = None;
-        self.connect()
+        // The session is valid even if the broker connection fails: keep it and report why (need_login retries).
+        if let Err(e) = self.connect() {
+            self.note = Some(format!("{e:#}"));
+        }
+        Ok(())
     }
 
     fn handle(&mut self, cmd: Cmd) -> Result<Value> {
@@ -286,7 +342,7 @@ impl Worker {
             Cmd::Token(token) => {
                 anyhow::ensure!(!token.is_empty(), "token");
                 // shortcut: only the access token is known, so no refresh token; sign in again after ~90 days.
-                self.login_with(&Tokens { access_token: token, refresh_token: String::new(), expires_in: 7_776_000.0, refresh_expires_in: 0.0 })?;
+                self.login_with(&Tokens { access_token: token, refresh_token: String::new(), expires_in: 7_776_000.0, refresh_expires_in: 7_776_000.0 })?;
                 Ok(json!({}))
             }
             Cmd::Studio => {
