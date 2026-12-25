@@ -646,6 +646,24 @@ pub fn slice_with_engine_cancellable(
     execute(engine, &info, &prepared, cancellation)
 }
 
+/// Same as [`slice_with_engine_cancellable`], but the browser build can await the slicing server.
+pub async fn slice_with_engine_async(
+    engine: &Engine,
+    store: &PresetStore,
+    request: &SliceRequest,
+    cancellation: &SliceCancellation,
+) -> Result<SliceOutput> {
+    let result = slice_with_engine_cancellable(engine, store, request, cancellation);
+    #[cfg(target_arch = "wasm32")]
+    if let Err(e) = result {
+        return match e.downcast::<crate::remote::RemotePending>() {
+            Ok(pending) => crate::remote::finish(pending, cancellation).await,
+            Err(e) => Err(e),
+        };
+    }
+    result
+}
+
 /// Все, що потрібно для запуску рушія після розгортання профілів. У браузері це пакується
 /// й відправляється на сервер нарізки (`crate::remote`), де викликається [`execute`].
 pub(crate) struct Prepared {

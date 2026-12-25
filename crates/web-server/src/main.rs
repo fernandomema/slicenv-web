@@ -22,6 +22,9 @@ struct Args {
     port: u16,
     bind: String,
     scratch: PathBuf,
+    token: Option<String>,
+    max_upload: u64,
+    timeout: std::time::Duration,
 }
 
 fn parse_args() -> Result<Args> {
@@ -34,6 +37,10 @@ fn parse_args() -> Result<Args> {
         port: 18770,
         bind: "127.0.0.1".into(),
         scratch: "/tmp/slicenv-web-work".into(),
+        // Env var rather than a flag value only, so the token stays out of `ps`.
+        token: std::env::var("SLICENV_WEB_TOKEN").ok().filter(|t| !t.is_empty()),
+        max_upload: 200 << 20,
+        timeout: std::time::Duration::from_secs(900),
     };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
@@ -53,8 +60,13 @@ fn parse_args() -> Result<Args> {
             "--port" => a.port = value()?.parse()?,
             "--bind" => a.bind = value()?,
             "--scratch" => a.scratch = value()?.into(),
+            "--max-upload-mb" => a.max_upload = value()?.parse::<u64>()? << 20,
+            "--timeout-s" => a.timeout = std::time::Duration::from_secs(value()?.parse()?),
             other => bail!("unknown flag {other}"),
         }
+    }
+    if a.bind != "127.0.0.1" && a.token.is_none() {
+        bail!("binding to {} needs SLICENV_WEB_TOKEN (the API runs an engine on uploads)", a.bind);
     }
     if a.engine.as_os_str().is_empty() || a.profiles.as_os_str().is_empty() {
         bail!("--engine and --profiles are required");
@@ -81,6 +93,13 @@ fn content_type(path: &Path) -> &'static str {
         "png" => "image/png",
         _ => "application/octet-stream",
     }
+}
+
+fn authorized(req: &Request, token: Option<&str>) -> bool {
+    let Some(token) = token else { return true };
+    req.headers().iter().any(|h| {
+        h.field.equiv("Authorization") && h.value.as_str() == format!("Bearer {token}")
+    })
 }
 
 fn header(name: &str, value: &str) -> Header {
@@ -130,15 +149,35 @@ fn main() -> Result<()> {
             (Method::Get, "/api/defaults") => respond(req, 200, "application/json", defaults.clone()),
             (Method::Get, "/profiles.tar.gz") => respond(req, 200, "application/gzip", profiles.clone()),
             (Method::Post, "/api/slice") => {
-                let mut body = Vec::new();
-                if req.as_reader().read_to_end(&mut body).is_err() {
-                    respond(req, 400, "text/plain", b"bad body".to_vec());
+                if !authorized(&req, args.token.as_deref()) {
+                    respond(req, 401, "text/plain", b"missing or wrong bearer token".to_vec());
                     continue;
                 }
-                let _one_at_a_time = slicing.lock().unwrap_or_else(|e| e.into_inner());
+                let mut body = Vec::new();
+                let read = req.as_reader().take(args.max_upload + 1).read_to_end(&mut body);
+                if read.is_err() || body.len() as u64 > args.max_upload {
+                    respond(req, 413, "text/plain", b"upload too large".to_vec());
+                    continue;
+                }
+                let Ok(_one_at_a_time) = slicing.try_lock() else {
+                    respond(req, 429, "text/plain", b"another slice is running".to_vec());
+                    continue;
+                };
                 let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
                 let scratch = args.scratch.join(format!("job-{nonce}"));
-                let result = slicer::remote::serve_job(&engine, &body, &scratch, &SliceCancellation::default());
+                let cancel = SliceCancellation::default();
+                let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+                let watchdog = {
+                    let (cancel, timeout) = (cancel.clone(), args.timeout);
+                    std::thread::spawn(move || {
+                        if done_rx.recv_timeout(timeout).is_err() {
+                            cancel.cancel();
+                        }
+                    })
+                };
+                let result = slicer::remote::serve_job(&engine, &body, &scratch, &cancel);
+                drop(done_tx);
+                let _ = watchdog.join();
                 match result {
                     Ok(zip) => respond(req, 200, "application/zip", zip),
                     Err(e) => {

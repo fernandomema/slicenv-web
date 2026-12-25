@@ -71,3 +71,10 @@ opt-level = 2
 # (`window_border::set_window_radius`). Що змінено й як оновлювати — vendor/README.md.
 [patch.crates-io]
 gpui-component = { path = "vendor/gpui-component" }
+
+# Browser build (build-web-app.sh): smaller wasm, no symbols.
+[profile.web]
+inherits = "release"
+strip = "symbols"
+codegen-units = 16
+panic = "abort"

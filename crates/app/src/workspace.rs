@@ -1203,10 +1203,10 @@ impl Workspace {
         };
         let cancellation = slicer::SliceCancellation::default();
         let token = cancellation.clone();
-        let job = self.spawn_job(
+        let job = self.spawn_job_async(
             JobKind::Slice,
             target,
-            move || {
+            move || async move {
                 let _span = paths::profile::Span::new("slice::background");
                 cancellation.check()?;
                 let input_dir = paths::tempdir()?;
@@ -1219,7 +1219,7 @@ impl Workspace {
                 request.input = path;
                 let mut output = {
                     let _s = paths::profile::Span::new("slice::engine");
-                    slicer::slice_with_engine_cancellable(&engine, &store, &request, &cancellation)?
+                    slicer::slice_with_engine_async(&engine, &store, &request, &cancellation).await?
                 };
                 output.warnings.extend(substitutions);
                 cancellation.check()?;

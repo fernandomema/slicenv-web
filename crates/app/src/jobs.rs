@@ -512,6 +512,18 @@ impl Workspace {
         apply: impl FnOnce(&mut Self, R, &mut gpui::Window, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> Option<JobId> {
+        self.spawn_job_async(kind, target, move || async move { work() }, apply, cx)
+    }
+
+    /// As [`Self::spawn_job`], for work that awaits (the browser build waits for the slicing server).
+    pub(crate) fn spawn_job_async<R: Send + 'static, F: std::future::Future<Output = R> + Send + 'static>(
+        &mut self,
+        kind: JobKind,
+        target: JobTarget,
+        work: impl FnOnce() -> F + Send + 'static,
+        apply: impl FnOnce(&mut Self, R, &mut gpui::Window, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Option<JobId> {
         // Знімок міг застаріти ще до запуску (наприклад, поки був відкритий діалог файлів).
         if !target.is_current(self) {
             self.reject_stale(kind, cx);
@@ -522,7 +534,7 @@ impl Workspace {
         let window = self.window_handle;
         let id = self.jobs.begin(kind);
         let task = cx.spawn(async move |this, cx| {
-            let result = cx.background_executor().spawn(async move { work() }).await;
+            let result = cx.background_executor().spawn(async move { work().await }).await;
             cx.update_window(window, |_, window, cx| {
                 this.update(cx, |this, cx| {
                     if !this.jobs.finish(id) {

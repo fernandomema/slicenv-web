@@ -152,8 +152,25 @@ pub fn serve_job(
     Ok(out.finish()?.into_inner())
 }
 
-/// Browser client: POSTs the job synchronously (sync XHR; blocks the UI thread until the slice
-/// finishes). shortcut: a Web Worker + async fetch would keep the UI alive and allow progress.
+/// Browser client: the job is packed synchronously (`run_remote` returns it as an error value),
+/// then sent with `fetch` by [`finish`], so the UI thread is never blocked while the server slices.
+#[cfg(target_arch = "wasm32")]
+#[derive(Debug)]
+pub struct RemotePending {
+    body: Vec<u8>,
+    gcode_3mf: std::path::PathBuf,
+    plate: u32,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl std::fmt::Display for RemotePending {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "remote slice not finished (use slice_with_engine_async)")
+    }
+}
+#[cfg(target_arch = "wasm32")]
+impl std::error::Error for RemotePending {}
+
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn run_remote(
     prepared: &Prepared,
@@ -161,18 +178,36 @@ pub(crate) fn run_remote(
     cancellation: &crate::SliceCancellation,
 ) -> Result<crate::SliceOutput> {
     cancellation.check()?;
-    let body = pack(prepared)?;
-    let base = paths::var_os("SLICENV_SLICE_SERVER").map(|v| v.to_string_lossy().into_owned()).unwrap_or_default();
-    let reply = xhr_post(&format!("{base}/api/slice"), body)?;
+    Err(RemotePending {
+        body: pack(prepared)?,
+        gcode_3mf: prepared.work.join(&prepared.output_name),
+        plate: prepared.request.plate,
+    }
+    .into())
+}
+
+#[cfg(target_arch = "wasm32")]
+pub async fn finish(pending: RemotePending, cancellation: &crate::SliceCancellation) -> Result<crate::SliceOutput> {
+    let var = |k: &str| paths::var_os(k).map(|v| v.to_string_lossy().into_owned());
+    let base = var("SLICENV_SLICE_SERVER").unwrap_or_default();
+    let token = var("SLICENV_SLICE_TOKEN");
+    let (tx, rx) = futures::channel::oneshot::channel();
+    wasm_bindgen_futures::spawn_local(async move {
+        let _ = tx.send(fetch_post(&format!("{base}/api/slice"), pending.body, token).await.map_err(|e| format!("{e:?}")));
+    });
+    let reply = rx.await.map_err(|_| anyhow::anyhow!("slice request dropped"))?.map_err(|e| anyhow::anyhow!(e))?;
+    cancellation.check()?;
     let mut zip = zip::ZipArchive::new(Cursor::new(reply.as_slice())).context("server reply is not a zip")?;
     let result: ResultMeta = serde_json::from_slice(&read_entry(&mut zip, "result.json")?)?;
-    let gcode_3mf = prepared.work.join(&prepared.output_name);
-    paths::fs::write(&gcode_3mf, read_entry(&mut zip, "out.gcode.3mf")?)?;
+    if let Some(dir) = pending.gcode_3mf.parent() {
+        paths::fs::create_dir_all(dir)?;
+    }
+    paths::fs::write(&pending.gcode_3mf, read_entry(&mut zip, "out.gcode.3mf")?)?;
     if let Ok(gcode) = read_entry(&mut zip, "plate.gcode") {
-        paths::fs::write(gcode_3mf.with_file_name(format!("plate_{}.gcode", prepared.request.plate)), gcode)?;
+        paths::fs::write(pending.gcode_3mf.with_file_name(format!("plate_{}.gcode", pending.plate)), gcode)?;
     }
     Ok(crate::SliceOutput {
-        gcode_3mf,
+        gcode_3mf: pending.gcode_3mf,
         print_time: Duration::from_secs_f64(result.print_time_s),
         filament_grams: result.filament_grams,
         layer_height: result.layer_height,
@@ -187,18 +222,23 @@ pub(crate) fn run_remote(
 }
 
 #[cfg(target_arch = "wasm32")]
-fn xhr_post(url: &str, mut body: Vec<u8>) -> Result<Vec<u8>> {
-    let js = |e: wasm_bindgen::JsValue| anyhow::anyhow!("{e:?}");
-    let xhr = web_sys::XmlHttpRequest::new().map_err(js)?;
-    xhr.open_with_async("POST", url, false).map_err(js)?;
-    // Sync XHR on the main thread cannot use responseType=arraybuffer: read bytes as latin-1 text.
-    xhr.override_mime_type("text/plain; charset=x-user-defined").map_err(js)?;
-    xhr.send_with_opt_u8_array(Some(&mut body)).map_err(js)?;
-    let text = xhr.response_text().map_err(js)?.unwrap_or_default();
-    let bytes: Vec<u8> = text.chars().map(|c| c as u32 as u8).collect();
-    let status = xhr.status().map_err(js)?;
-    if status != 200 {
-        bail!("slicing server: HTTP {status}: {}", String::from_utf8_lossy(&bytes));
+async fn fetch_post(url: &str, body: Vec<u8>, token: Option<String>) -> Result<Vec<u8>, wasm_bindgen::JsValue> {
+    use wasm_bindgen::JsCast as _;
+    let init = web_sys::RequestInit::new();
+    init.set_method("POST");
+    init.set_body(&js_sys::Uint8Array::from(body.as_slice()));
+    if let Some(token) = token {
+        let headers = web_sys::Headers::new()?;
+        headers.set("Authorization", &format!("Bearer {token}"))?;
+        init.set_headers(&headers);
+    }
+    let window = web_sys::window().ok_or("no window")?;
+    let response: web_sys::Response =
+        wasm_bindgen_futures::JsFuture::from(window.fetch_with_str_and_init(url, &init)).await?.dyn_into()?;
+    let buffer = wasm_bindgen_futures::JsFuture::from(response.array_buffer()?).await?;
+    let bytes = js_sys::Uint8Array::new(&buffer).to_vec();
+    if !response.ok() {
+        return Err(format!("slicing server: HTTP {}: {}", response.status(), String::from_utf8_lossy(&bytes)).into());
     }
     Ok(bytes)
 }

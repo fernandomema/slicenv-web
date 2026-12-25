@@ -33,9 +33,7 @@ fn encode(engine: &Engine) -> serde_json::Value {
 fn write_config(config: &serde_json::Value) -> anyhow::Result<()> {
     let path = config_path();
     paths::fs::create_dir_all(path.parent().unwrap())?;
-    let mut file = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
-    serde_json::to_writer_pretty(&mut file, config)?;
-    file.persist(path)?;
+    paths::write_atomic(&path, &serde_json::to_vec_pretty(config)?)?;
     Ok(())
 }
 /// Оновлює або додає запис у `installed`; ручна позначка й версія не губляться.

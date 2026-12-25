@@ -1022,10 +1022,9 @@ fn read_config(path: &Path) -> Result<Value> {
 fn write_config(path: &Path, config: &Value) -> Result<()> {
     let parent = path.parent().context("шлях engines.json без теки")?;
     paths::fs::create_dir_all(parent)?;
-    let mut file = tempfile::NamedTempFile::new_in(parent)?;
-    serde_json::to_writer_pretty(&mut file, config)?;
-    file.write_all(b"\n")?;
-    file.persist(path)?;
+    let mut bytes = serde_json::to_vec_pretty(config)?;
+    bytes.push(b'\n');
+    paths::write_atomic(path, &bytes)?;
     Ok(())
 }
 

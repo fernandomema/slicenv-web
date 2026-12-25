@@ -2,6 +2,23 @@
 <meta charset="utf-8">
 <title>Slicenv (web, experimental)</title>
 <style>html,body{margin:0;height:100%;background:#1e1e22;color:#ddd;font:14px system-ui;overflow:hidden}</style>
+<script>
+  // Persistence for the in-memory file system: one blob in IndexedDB.
+  const idb = () => new Promise((ok, err) => {
+    const r = indexedDB.open("slicenv", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("fs");
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => err(r.error);
+  });
+  window.slicenvStore = {
+    load: () => idb().then((db) => new Promise((ok) => {
+      const q = db.transaction("fs").objectStore("fs").get("blob");
+      q.onsuccess = () => ok(q.result ?? null);
+      q.onerror = () => ok(null);
+    })),
+    save: (bytes) => idb().then((db) => { db.transaction("fs", "readwrite").objectStore("fs").put(bytes, "blob"); }),
+  };
+</script>
 <script type="module">
   Error.stackTraceLimit = 60;
   import init from "./pkg/slicenv.js";

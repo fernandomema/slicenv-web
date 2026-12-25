@@ -192,6 +192,13 @@ fn main() {
     }
     let (cloud, cloud_shutdown) = device::spawn_cloud();
     wasm_bindgen_futures::spawn_local(async move {
+        web_restore_fs().await;
+        if let Some(token) = web_sys::window()
+            .and_then(|w| w.location().hash().ok())
+            .and_then(|h| h.trim_start_matches('#').split('&').find_map(|kv| kv.strip_prefix("token=").map(str::to_owned)))
+        {
+            paths::set_var("SLICENV_SLICE_TOKEN", token);
+        }
         if web_install_remote_engine().await.is_none() {
             web_sys::console::warn_1(&"no slicing server: running without an engine".into());
         }
@@ -229,6 +236,47 @@ async fn web_open_from_url() -> Option<PathBuf> {
     let path = PathBuf::from("/upload").join(name);
     paths::vfs::put(&path, bytes);
     Some(path)
+}
+
+/// Browser persistence: the in-memory FS is loaded from / saved to IndexedDB (`window.slicenvStore`,
+/// defined in index.html). Saving runs every 2 s when something was written.
+#[cfg(target_arch = "wasm32")]
+async fn web_restore_fs() {
+    use wasm_bindgen::JsCast as _;
+    let Some(store) = web_sys::window().and_then(|w| js_sys::Reflect::get(&w, &"slicenvStore".into()).ok()) else {
+        return;
+    };
+    if store.is_undefined() {
+        return;
+    }
+    let load: js_sys::Function = js_sys::Reflect::get(&store, &"load".into()).unwrap().unchecked_into();
+    if let Ok(promise) = load.call0(&store)
+        && let Ok(value) = wasm_bindgen_futures::JsFuture::from(js_sys::Promise::from(promise)).await
+        && !value.is_null()
+        && !value.is_undefined()
+    {
+        paths::vfs::restore(&js_sys::Uint8Array::new(&value).to_vec());
+    }
+    wasm_bindgen_futures::spawn_local(async move {
+        let save: js_sys::Function = js_sys::Reflect::get(&store, &"save".into()).unwrap().unchecked_into();
+        let mut saved = paths::vfs::generation();
+        loop {
+            gloo_timers_sleep(2000).await;
+            let now = paths::vfs::generation();
+            if now != saved {
+                saved = now;
+                let _ = save.call1(&store, &js_sys::Uint8Array::from(paths::vfs::snapshot().as_slice()));
+            }
+        }
+    });
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn gloo_timers_sleep(ms: i32) {
+    let promise = js_sys::Promise::new(&mut |resolve, _| {
+        web_sys::window().unwrap().set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, ms).unwrap();
+    });
+    let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
 }
 
 /// Asks the slicing server (`slicenv-web-server`, same origin) for its engine and profiles and

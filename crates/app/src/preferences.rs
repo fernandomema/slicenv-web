@@ -141,21 +141,9 @@ impl Preferences {
         let parent = path
             .parent()
             .ok_or_else(|| anyhow::anyhow!("invalid preferences path"))?;
-        #[cfg(target_arch = "wasm32")]
-        {
-            paths::vfs::write(path, serde_json::to_vec_pretty(self)?)?;
-            return Ok(());
-        }
-        #[cfg(not(target_arch = "wasm32"))]
         paths::fs::create_dir_all(parent)?;
-        #[cfg(not(target_arch = "wasm32"))]
-        let mut temp = tempfile::NamedTempFile::new_in(parent)?;
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            serde_json::to_writer_pretty(&mut temp, self)?;
-            temp.persist(path)?;
-            Ok(())
-        }
+        paths::write_atomic(path, &serde_json::to_vec_pretty(self)?)?;
+        Ok(())
     }
     pub fn save(&self) -> anyhow::Result<()> {
         self.save_to(&Self::path())

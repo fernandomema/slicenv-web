@@ -523,3 +523,20 @@ pub fn pid() -> u32 {
     #[cfg(not(target_arch = "wasm32"))]
     std::process::id()
 }
+
+/// Replaces a file with `bytes` atomically (temp file + rename natively, one `put` in the browser).
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        vfs::put(path, bytes.to_vec());
+        Ok(())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use std::io::Write as _;
+        let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        let mut file = tempfile::NamedTempFile::new_in(parent)?;
+        file.write_all(bytes)?;
+        file.persist(path).map(|_| ()).map_err(|e| e.error)
+    }
+}

@@ -1,6 +1,6 @@
 //! In-memory file system for the browser build (wasm32 has no OS files), with the subset of the
 //! `std::fs` API the app uses, so call sites only change `std::fs` to `paths::fs`.
-//! shortcut: one thread-local map; no persistence yet (OPFS/IndexedDB is the next step).
+//! One thread-local map; `snapshot`/`restore` let the web build keep it in IndexedDB.
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},
@@ -17,6 +17,54 @@ struct Fs {
 
 thread_local! {
     static FS: RefCell<Fs> = RefCell::new(Fs::default());
+    static GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+fn bump() {
+    GEN.with(|g| g.set(g.get() + 1));
+}
+
+/// Changes on every write/remove; lets the persistence task skip idle ticks.
+pub fn generation() -> u64 {
+    GEN.with(|g| g.get())
+}
+
+/// Files that survive a reload: everything except engine data (re-fetched), scratch, downloads,
+/// uploads and slice caches.
+fn persistent(p: &Path) -> bool {
+    !["/web-engine", "/tmp", "/download", "/upload"].iter().any(|x| p.starts_with(x))
+        && !p.components().any(|c| c.as_os_str() == ".cache")
+}
+
+/// Serialises the persistent files: repeated (u32 path len, path, u64 len, bytes).
+pub fn snapshot() -> Vec<u8> {
+    FS.with(|fs| {
+        let mut out = Vec::new();
+        for (p, bytes) in fs.borrow().files.iter().filter(|(p, _)| persistent(p)) {
+            let name = p.to_string_lossy();
+            out.extend((name.len() as u32).to_le_bytes());
+            out.extend(name.as_bytes());
+            out.extend((bytes.len() as u64).to_le_bytes());
+            out.extend(bytes);
+        }
+        out
+    })
+}
+
+pub fn restore(mut data: &[u8]) {
+    while data.len() >= 4 {
+        let n = u32::from_le_bytes(data[..4].try_into().unwrap()) as usize;
+        if data.len() < 4 + n + 8 {
+            return;
+        }
+        let name = String::from_utf8_lossy(&data[4..4 + n]).into_owned();
+        let len = u64::from_le_bytes(data[4 + n..12 + n].try_into().unwrap()) as usize;
+        if data.len() < 12 + n + len {
+            return;
+        }
+        put(name, data[12 + n..12 + n + len].to_vec());
+        data = &data[12 + n + len..];
+    }
 }
 
 fn norm(path: &Path) -> PathBuf {
@@ -47,6 +95,7 @@ fn is_dir_in(fs: &Fs, p: &Path) -> bool {
 }
 
 pub fn put(path: impl AsRef<Path>, bytes: Vec<u8>) {
+    bump();
     let p = norm(path.as_ref());
     with(|fs| {
         for a in p.ancestors().skip(1) {
@@ -97,10 +146,12 @@ pub fn create_dir(path: impl AsRef<Path>) -> io::Result<()> {
     create_dir_all(path)
 }
 pub fn remove_file(path: impl AsRef<Path>) -> io::Result<()> {
+    bump();
     let p = norm(path.as_ref());
     with(|fs| fs.files.remove(&p).map(|_| ()).ok_or_else(|| not_found(&p)))
 }
 pub fn remove_dir_all(path: impl AsRef<Path>) -> io::Result<()> {
+    bump();
     let p = norm(path.as_ref());
     with(|fs| {
         fs.files.retain(|k, _| !k.starts_with(&p));
@@ -417,6 +468,18 @@ impl OpenOptions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapshot_roundtrip() {
+        put("/cfg/a.json", b"{}".to_vec());
+        put("/tmp/x", b"no".to_vec());
+        let snap = snapshot();
+        remove_dir_all("/cfg").unwrap();
+        restore(&snap);
+        assert_eq!(get("/cfg/a.json").unwrap(), b"{}");
+        assert!(get("/tmp/x").is_some()); // still there, but it was not snapshotted
+        assert!(!String::from_utf8_lossy(&snap).contains("/tmp/x"));
+    }
 
     #[test]
     fn roundtrip() {

@@ -6553,6 +6553,8 @@ name = "slicer"
 version = "0.1.8"
 dependencies = [
  "anyhow",
+ "futures",
+ "js-sys",
  "md-5",
  "paths",
  "quick-xml 0.42.0",
@@ -6560,6 +6562,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "web-sys",
  "web-time",
  "zip",
