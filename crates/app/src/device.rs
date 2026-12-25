@@ -2127,7 +2127,7 @@ fn cloud_source_row(cloud: &CloudState, cx: &mut Context<Workspace>) -> gpui::An
     // Browser: the plug-in never exists, so no "offline / go online"; point to the print panel.
     let web = cfg!(target_arch = "wasm32");
     let text = if web {
-        tr("у браузері — через кнопку «Надіслати на друк» після нарізки")
+        tr("у браузері — вхід у Bambu Cloud і «Надіслати на друк» після нарізки")
     } else if phase.connected() && cloud.connected && count > 0 {
         crate::tr_format!("підключено · {count}")
     } else {

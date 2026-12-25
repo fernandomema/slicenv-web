@@ -52,7 +52,7 @@ fn download(path: &Path) -> Result<(), wasm_bindgen::JsValue> {
 }
 
 /// Shown instead of "Bambu Cloud is not supported on this OS" in the browser build.
-pub const WEB_CLOUD_NOTE: &str = "У браузері друк на принтер — після нарізки: натисни «Надіслати на друк» і увійди в Bambu Cloud (код з пошти або токен). Лише Bambu Cloud, без LAN-режиму.";
+pub const WEB_CLOUD_NOTE: &str = "Увійдіть в акаунт Bambu Cloud, щоб надсилати друк із браузера (код з пошти, токен або акаунт CRM). Лише Bambu Cloud, без LAN-режиму.";
 
 /// Path prefix the page is served under (`/slicer` for `https://host/slicer/`, empty at the root), so
 /// every request of the app (`/api/...`, `/profiles.tar.gz`, `/assets/...`) follows a reverse proxy prefix.
