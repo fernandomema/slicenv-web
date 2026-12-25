@@ -6,6 +6,10 @@ on:
     branches: [web]
     paths-ignore: ['docs/**', '**/*.md']
   workflow_dispatch:
+# Un push nuevo cancela la construcción en curso: solo importa la última.
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
   packages: write
