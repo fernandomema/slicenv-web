@@ -304,10 +304,15 @@ impl Worker {
         let live = self.live.as_mut().unwrap();
         let id = DeviceId::new(dev);
         live.client.subscribe(&id)?;
-        // Como el escritorio: si el pushall falla (p. ej. -2), tras suscribirse el plugin ya empuja la telemetría completa.
-        live.client.request_status(&id).ok();
-        let deadline = Instant::now() + Duration::from_secs(20);
+        // Como el escritorio: el pushall puede fallar (-2) mientras el enlace MQTT aún se establece y una impresora pasiva solo
+        // manda cambios, así que se repite cada pocos segundos hasta que llegue el estado completo con el AMS.
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut next_push = Instant::now();
         while Instant::now() < deadline {
+            if Instant::now() >= next_push {
+                live.client.request_status(&id).ok();
+                next_push = Instant::now() + Duration::from_secs(3);
+            }
             if let Ok(Event::Status { dev_id, patch, .. }) = live.events.recv_timeout(Duration::from_millis(250))
                 && dev_id.as_str() == dev
                 && let Some(print) = patch.as_value().get("print")
