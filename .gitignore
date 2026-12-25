@@ -21,3 +21,4 @@ connect.py
 /.claude/settings.local.json
 /packaging/flatpak/cargo-sources.json
 /packaging/flatpak/app.borys.slicenv.ci.yml
+crates/web/www/pkg

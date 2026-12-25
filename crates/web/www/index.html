@@ -1,0 +1,48 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>slicenv-web (experimental)</title>
+<style>
+  body { margin: 0; font: 14px system-ui; background: #1e1e22; color: #ddd; display: flex; flex-direction: column; height: 100vh }
+  header { padding: 8px 12px; display: flex; gap: 12px; align-items: center }
+  #stage { flex: 1; min-height: 0 }
+  canvas { width: 100%; height: 100%; display: block; touch-action: none }
+</style>
+<header>
+  <input id="file" type="file" accept=".stl,.3mf">
+  <span id="status">starting…</span>
+</header>
+<div id="stage"><canvas id="c"></canvas></div>
+<script type="module">
+import init, { Viewport } from "./pkg/web.js";
+const status = (t) => (document.getElementById("status").textContent = t);
+const canvas = document.getElementById("c");
+function fit() {
+  const r = canvas.getBoundingClientRect(), d = devicePixelRatio || 1;
+  canvas.width = Math.max(1, Math.round(r.width * d)); canvas.height = Math.max(1, Math.round(r.height * d));
+}
+try {
+  if (!navigator.gpu) throw new Error("this browser has no WebGPU (navigator.gpu)");
+  await init();
+  fit();
+  const vp = await Viewport.create(canvas); window.vp = vp;
+  status("GPU: " + vp.adapter() + " — choose a .stl / .3mf");
+  addEventListener("resize", () => { fit(); vp.invalidate(); });
+  document.getElementById("file").addEventListener("change", async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    try { status(f.name + ": " + vp.load(f.name, new Uint8Array(await f.arrayBuffer()))); }
+    catch (err) { status("error: " + err); }
+  });
+  let last = null;
+  canvas.addEventListener("pointerdown", (e) => { last = e; canvas.setPointerCapture(e.pointerId); });
+  canvas.addEventListener("pointerup", () => (last = null));
+  canvas.addEventListener("pointermove", (e) => {
+    if (!last) return;
+    const dx = (e.clientX - last.clientX) * devicePixelRatio, dy = (e.clientY - last.clientY) * devicePixelRatio;
+    (e.buttons & 2 || e.shiftKey ? vp.pan : vp.orbit).call(vp, dx, dy);
+    last = e;
+  });
+  canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+  canvas.addEventListener("wheel", (e) => { e.preventDefault(); vp.zoom(-e.deltaY); }, { passive: false });
+  (function loop() { try { vp.tick(); } catch (err) { status("error: " + err); return; } requestAnimationFrame(loop); })();
+} catch (err) { status("error: " + err); console.error(err); }
+</script>

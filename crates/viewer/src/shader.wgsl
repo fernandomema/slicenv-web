@@ -304,6 +304,8 @@ fn ribbon_light(in: ToolpathOut, s: f32, c: f32, to_eye: vec3<f32>) -> vec3<f32>
 
 @fragment
 fn fs_toolpath(in: ToolpathOut) -> @location(0) vec4<f32> {
+    // WebGPU (Tint) вимагає однорідного потоку для похідних: рахуємо до розгалужень.
+    let coord_fw = fwidth(in.coord.x);
     if in.coord.z < 0.0 {
         // Маркер-куля (coord.z = −1): коло в квадраті, нормаль сфери.
         let r2 = dot(in.coord.xy, in.coord.xy);
@@ -331,7 +333,7 @@ fn fs_toolpath(in: ToolpathOut) -> @location(0) vec4<f32> {
     // Проти муару: коли валик тонший за кілька пікселів, піксель бачить увесь профіль —
     // беремо середнє освітлення профілю (3 точки) замість однієї, а 40 % — освітлення
     // спільної поверхні ліній, щоб здалеку читалась форма моделі.
-    let flatten = smoothstep(0.4, 1.4, fwidth(in.coord.x));
+    let flatten = smoothstep(0.4, 1.4, coord_fw);
     if flatten <= 0.0 {
         return vec4<f32>(near, in.color.a);
     }
