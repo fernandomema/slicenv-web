@@ -135,3 +135,7 @@ Issues and pull requests are welcome. Before opening a PR, run `bash .claude/ski
 Slicenv is licensed under [AGPL-3.0-or-later](LICENSE). Third-party components are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 Bambu Lab, Bambu Studio and Bambu Connect are trademarks of their respective owners, and OrcaSlicer is a project of its own team. These names are used only to identify compatible software and hardware.
+
+## Fork: port al navegador (experimental)
+
+Fork of [arximus88/slicenv](https://github.com/arximus88/slicenv) by Borys Kharchenko (AGPL-3.0-or-later; all authorship notices and the license are kept). Branch `web` tries to run the viewer in the browser with WebAssembly and WebGPU: open an STL/3MF and orbit it. Not affiliated with the upstream project. Status, blockers and build instructions: [docs/WEB-PORT.md](docs/WEB-PORT.md).
