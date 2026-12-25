@@ -17,7 +17,14 @@ const THUMBNAILS: &[&str] = &[
 ];
 
 pub fn load_3mf(path: &Path) -> Result<Vec<Plate>> {
-    let project = project::Project::load(path)?;
+    plates_of_project(&project::Project::load(path)?)
+}
+
+pub fn load_3mf_bytes(bytes: &[u8]) -> Result<Vec<Plate>> {
+    plates_of_project(&project::Project::load_3mf_bytes(bytes)?)
+}
+
+fn plates_of_project(project: &project::Project) -> Result<Vec<Plate>> {
     let mut plates = Vec::new();
     // View-only loading historically displayed every volume, including modifiers.
     let kinds = [

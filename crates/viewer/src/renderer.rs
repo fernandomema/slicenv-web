@@ -1,8 +1,9 @@
 use std::{
     sync::{Arc, Mutex, mpsc},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
+use web_time::Instant; // std::time::Instant панікує в wasm32-unknown-unknown
 use anyhow::{Context as _, Result};
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt as _;
@@ -207,11 +208,18 @@ pub struct Renderer {
 }
 
 impl Renderer {
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn new() -> Result<Self> {
         pollster::block_on(Self::new_async())
     }
 
-    async fn new_async() -> Result<Self> {
+    /// shortcut: у браузері блокуючого створення немає — викликайте `new_async().await`.
+    #[cfg(target_arch = "wasm32")]
+    pub fn new() -> Result<Self> {
+        anyhow::bail!("Renderer::new() недоступний у wasm32: використайте new_async()")
+    }
+
+    pub async fn new_async() -> Result<Self> {
         let instance =
             wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
         let adapter = instance

@@ -90,7 +90,23 @@ impl Mesh {
 
 /// Читає бінарний або ASCII STL. Нормалі з файлу ігноруються — їх часто пишуть нулями.
 pub fn load_stl(path: &Path) -> Result<Mesh> {
-    let stl = project::read_stl(path)?;
+    Ok(mesh_of_stl(&project::read_stl(path)?))
+}
+
+/// Модель з памʼяті за імʼям файлу (розширення `.stl` / `.3mf`) — для веб-порту.
+pub fn load_model_bytes(name: &str, bytes: &[u8]) -> Result<Vec<Plate>> {
+    let lower = name.to_ascii_lowercase();
+    if lower.ends_with(".stl") {
+        let stl = project::read_stl_from(&mut std::io::Cursor::new(bytes))?;
+        Ok(vec![Plate { number: 1, name: None, mesh: mesh_of_stl(&stl) }])
+    } else if lower.ends_with(".3mf") {
+        crate::threemf::load_3mf_bytes(bytes)
+    } else {
+        anyhow::bail!("{name}: потрібен .stl або .3mf")
+    }
+}
+
+fn mesh_of_stl(stl: &project::IndexedMesh) -> Mesh {
     let vertex = |i: u32| Vec3::from_array(stl.positions[i as usize].map(|v| v as f32));
 
     let mut mesh = Mesh::default();
@@ -98,7 +114,7 @@ pub fn load_stl(path: &Path) -> Result<Mesh> {
         mesh.push_triangle(vertex(a), vertex(b), vertex(c));
     }
     mesh.place_on_bed();
-    Ok(mesh)
+    mesh
 }
 
 /// STL у власних координатах файлу (модель столу з профілю принтера).

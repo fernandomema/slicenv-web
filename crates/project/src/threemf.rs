@@ -175,8 +175,16 @@ impl Project {
     }
 
     pub fn load_3mf(path: impl AsRef<Path>) -> Result<Self> {
-        let path = path.as_ref();
-        let mut zip = ZipArchive::new(BufReader::new(File::open(path)?))?;
+        Self::load_3mf_reader(BufReader::new(File::open(path.as_ref())?))
+    }
+
+    /// 3MF з памʼяті (веб-порт: без файлової системи).
+    pub fn load_3mf_bytes(bytes: &[u8]) -> Result<Self> {
+        Self::load_3mf_reader(std::io::Cursor::new(bytes))
+    }
+
+    pub fn load_3mf_reader<R: std::io::Read + std::io::Seek>(reader: R) -> Result<Self> {
+        let mut zip = ZipArchive::new(reader)?;
         ensure!(
             zip.len() <= MAX_ARCHIVE_ENTRIES,
             "3MF має {} записів — більше за межу {MAX_ARCHIVE_ENTRIES}",

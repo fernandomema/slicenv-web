@@ -125,8 +125,12 @@ fn stem(path: &Path) -> String {
 
 pub fn read_stl(path: &Path) -> Result<IndexedMesh> {
     let file = std::fs::File::open(path).with_context(|| format!("{}", path.display()))?;
-    let stl = stl_io::read_stl(&mut std::io::BufReader::new(file))
-        .with_context(|| format!("{}", path.display()))?;
+    read_stl_from(&mut std::io::BufReader::new(file)).with_context(|| format!("{}", path.display()))
+}
+
+/// STL (бінарний чи ASCII) з будь-якого `Read + Seek`, напр. з памʼяті.
+pub fn read_stl_from<R: std::io::Read + std::io::Seek>(reader: &mut R) -> Result<IndexedMesh> {
+    let stl = stl_io::read_stl(reader)?;
     Ok(IndexedMesh {
         positions: stl
             .vertices

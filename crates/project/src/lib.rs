@@ -15,7 +15,7 @@ mod threemf;
 mod xml;
 
 pub use add::{
-    read_stl,
+    read_stl, read_stl_from,
     IMPORT_EXTENSIONS, ImportedModel, MESH_EXTENSIONS, ReplaceReport, SOURCE_FILE, SOURCE_OBJECT_ID,
     SOURCE_VOLUME_ID, parse_obj,
     read_mesh_file, read_model,

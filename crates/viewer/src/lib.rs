@@ -23,7 +23,7 @@ mod toolpath;
 pub use camera::Camera;
 pub use gizmo::{AXIS_COLORS, Gizmo, GizmoKind, Handle, Screen};
 pub use mesh::{
-    Mesh, Plate, PlateImages, SUPPORTED_EXTENSIONS, load_model, load_stl, load_stl_raw, local_mesh,
+    Mesh, Plate, PlateImages, load_model_bytes, SUPPORTED_EXTENSIONS, load_model, load_stl, load_stl_raw, local_mesh,
     mesh_image, plate_images, plate_snapshot, plates_of, thumbnail, thumbnail_cached,
 };
 pub use renderer::bed::{

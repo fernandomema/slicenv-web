@@ -13,10 +13,11 @@ pub mod bead;
 #[path = "photo/material.rs"]
 pub mod material;
 
+use web_time::Instant; // std::time::Instant панікує в wasm32
 use std::{
     ops::Range,
     sync::Mutex,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use bytemuck::{Pod, Zeroable};
