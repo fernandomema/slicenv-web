@@ -7941,6 +7941,7 @@ dependencies = [
  "anyhow",
  "cloud",
  "flate2",
+ "image",
  "md-5",
  "paths",
  "rumqttc",
@@ -7950,6 +7951,7 @@ dependencies = [
  "tar",
  "tiny_http",
  "ureq",
+ "viewer",
  "zip",
 ]
 

@@ -194,3 +194,14 @@ Known limits (not verified against real Bambu): the project notes (CLAUDE.md) sa
 Login, printer list and AMS use plugin calls that work for the desktop app; code login and `login_with_tokens` were
 never run against a real account here. The plugin runs in-process: a plugin crash takes the server down (the desktop
 app probes in a child process; restart the server if that happens).
+
+## Plate thumbnails
+
+The headless engine CLI (flatpak Bambu Studio) writes the `_rels/.rels` references to `Metadata/plate_N.png` /
+`plate_N_small.png` but none of the pictures, and no `thumbnail_file` keys in `model_settings.config`: the printer
+screen and Bambu Handy showed the job without cover. `crates/web-server/src/thumbs.rs` post-processes every
+`/api/slice` result (so also downloaded `.gcode.3mf`): a small CPU rasteriser (no GPU needed on the server) draws
+`plate_N.png`, `plate_no_light_N.png` (512 iso), `plate_N_small.png` (128), `top_N.png`, `pick_N.png` (512 top view)
+from the job's input 3MF in the first filament colour, and adds the four `thumbnail_file/thumbnail_no_light_file/top_file/pick_file`
+keys. The plugin reads the cover from the package like Bambu Studio does (`PrintRequest` has no cover field).
+Shortcut: flat-shaded model only (no bed, no supports/paint colours), single filament colour.

@@ -24,3 +24,5 @@ rumqttc = "0.25"
 md-5 = "0.10"
 zip.workspace = true
 serde.workspace = true
+viewer.workspace = true
+image = { workspace = true, features = ["png"] }

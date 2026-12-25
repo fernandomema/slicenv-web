@@ -10,6 +10,7 @@ use std::{
 };
 
 mod bambu;
+mod thumbs;
 mod legacy_cloud;
 
 use anyhow::{Context, Result, bail};
@@ -340,7 +341,7 @@ fn main() -> Result<()> {
                 drop(done_tx);
                 let _ = watchdog.join();
                 match result {
-                    Ok(zip) => respond(req, 200, "application/zip", zip),
+                    Ok(zip) => respond(req, 200, "application/zip", thumbs::post_process(zip, &body)),
                     Err(e) => {
                         let log = std::fs::read_to_string(scratch.join("slicer.log")).unwrap_or_default();
                         let tail: String = log.lines().rev().take(40).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
