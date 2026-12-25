@@ -39,6 +39,11 @@ struct Args {
     crm_token_url: Option<String>,
 }
 
+/// `1`/`true` activan un ajuste por variable de entorno.
+fn env_flag(name: &str) -> bool {
+    matches!(std::env::var(name).as_deref(), Ok("1" | "true"))
+}
+
 fn parse_args() -> Result<Args> {
     let mut a = Args {
         www: "crates/app/www".into(),
@@ -50,16 +55,17 @@ fn parse_args() -> Result<Args> {
         bind: "127.0.0.1".into(),
         scratch: "/tmp/slicenv-web-work".into(),
         // Env var rather than a flag value only, so the token stays out of `ps`.
-        base_path: String::new(),
-        trust_forward_auth: false,
+        // Ajustes de despliegue por entorno (el orquestador no tiene por qué poder pasar argumentos); los flags los pisan.
+        base_path: std::env::var("SLICENV_BASE_PATH").map(|v| format!("/{}", v.trim_matches('/')).trim_end_matches('/').to_owned()).unwrap_or_default(),
+        trust_forward_auth: env_flag("SLICENV_TRUST_FORWARD_AUTH"),
         proxy_secret: std::env::var("SLICENV_PROXY_SECRET").ok().filter(|t| !t.is_empty()),
         token: std::env::var("SLICENV_WEB_TOKEN").ok().filter(|t| !t.is_empty()),
         max_upload: 200 << 20,
         timeout: std::time::Duration::from_secs(900),
         legacy_gateway: false,
         allow_studio_session: false,
-        allow_plugin_download: false,
-        crm_token_url: None,
+        allow_plugin_download: env_flag("SLICENV_ALLOW_PLUGIN_DOWNLOAD"),
+        crm_token_url: std::env::var("SLICENV_CRM_TOKEN_URL").ok().filter(|t| !t.is_empty()),
         data_dir: std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join(".local/share/slicenv-web"),
     };
     let mut it = std::env::args().skip(1);
