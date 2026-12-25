@@ -9,6 +9,8 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+mod cloud;
+
 use anyhow::{Context, Result, bail};
 use slicer::{Engine, EngineKind, SliceCancellation};
 use tiny_http::{Header, Method, Request, Response, Server};
@@ -25,6 +27,7 @@ struct Args {
     token: Option<String>,
     max_upload: u64,
     timeout: std::time::Duration,
+    data_dir: PathBuf,
 }
 
 fn parse_args() -> Result<Args> {
@@ -41,6 +44,7 @@ fn parse_args() -> Result<Args> {
         token: std::env::var("SLICENV_WEB_TOKEN").ok().filter(|t| !t.is_empty()),
         max_upload: 200 << 20,
         timeout: std::time::Duration::from_secs(900),
+        data_dir: std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join(".local/share/slicenv-web"),
     };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
@@ -60,6 +64,7 @@ fn parse_args() -> Result<Args> {
             "--port" => a.port = value()?.parse()?,
             "--bind" => a.bind = value()?,
             "--scratch" => a.scratch = value()?.into(),
+            "--data-dir" => a.data_dir = value()?.into(),
             "--max-upload-mb" => a.max_upload = value()?.parse::<u64>()? << 20,
             "--timeout-s" => a.timeout = std::time::Duration::from_secs(value()?.parse()?),
             other => bail!("unknown flag {other}"),
@@ -92,6 +97,67 @@ fn content_type(path: &Path) -> &'static str {
         "json" => "application/json",
         "png" => "image/png",
         _ => "application/octet-stream",
+    }
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let (mut out, mut i) = (Vec::new(), 0);
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() + 0 && let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+            out.push(v);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn query_param(url: &str, key: &str) -> Option<String> {
+    url.split_once('?')?.1.split('&').find_map(|kv| kv.strip_prefix(&format!("{key}=")).map(percent_decode))
+}
+
+fn handle_cloud(cloud: &cloud::Cloud, mut req: Request, max_upload: u64) {
+    let url = req.url().to_owned();
+    let path = url.split('?').next().unwrap_or("").to_owned();
+    let mut body = Vec::new();
+    if req.method() == &Method::Post && req.as_reader().take(max_upload + 1).read_to_end(&mut body).is_err() || body.len() as u64 > max_upload {
+        return respond(req, 413, "text/plain", b"too large".to_vec());
+    }
+    let json_body = || serde_json::from_slice::<serde_json::Value>(&body).unwrap_or_default();
+    let result: Result<serde_json::Value> = (|| match (req.method(), path.as_str()) {
+        (Method::Get, "/api/cloud/status") => Ok(cloud.status()),
+        (Method::Post, "/api/cloud/login") => {
+            let b = json_body();
+            let email = b["email"].as_str().context("email")?;
+            match b["code"].as_str() {
+                Some(code) => cloud.login_code(email, code).map(|_| cloud.status()),
+                None => cloud.send_code(email).map(|_| serde_json::json!({"code_sent": true})),
+            }
+        }
+        (Method::Post, "/api/cloud/token") => cloud.adopt(json_body()["token"].as_str().context("token")?).map(|_| cloud.status()),
+        (Method::Post, "/api/cloud/logout") => {
+            cloud.logout();
+            Ok(cloud.status())
+        }
+        (Method::Get, "/api/cloud/printers") => cloud.printers(),
+        (Method::Get, "/api/cloud/ams") => cloud.ams(&query_param(&url, "dev").context("dev")?),
+        (Method::Post, "/api/cloud/print") => {
+            let dev = query_param(&url, "dev").context("dev")?;
+            let opts: cloud::PrintOptions = serde_json::from_str(&query_param(&url, "opts").context("opts")?)?;
+            cloud.print(&dev, &body, &opts)
+        }
+        _ => bail!("unknown cloud endpoint"),
+    })();
+    match result {
+        Ok(v) => respond(req, 200, "application/json", v.to_string().into_bytes()),
+        Err(e) => {
+            // The message never contains the token (it is only ever sent as a header).
+            eprintln!("cloud {path}: {e:#}");
+            respond(req, 502, "application/json", serde_json::json!({"error": format!("{e:#}")}).to_string().into_bytes())
+        }
     }
 }
 
@@ -137,6 +203,7 @@ fn main() -> Result<()> {
     println!("profiles: {} bytes (tar.gz) for {:?}", profiles.len(), args.vendors);
     std::fs::create_dir_all(&args.scratch)?;
     let slicing = Mutex::new(());
+    let cloud = cloud::Cloud::new(args.data_dir.clone())?;
     let server = Server::http(format!("{}:{}", args.bind, args.port)).map_err(|e| anyhow::anyhow!("{e}"))?;
     println!("http://{}:{}/", args.bind, args.port);
     for mut req in server.incoming_requests() {
@@ -189,6 +256,13 @@ fn main() -> Result<()> {
                     }
                 }
                 let _ = std::fs::remove_dir_all(&scratch);
+            }
+            (_, p) if p.starts_with("/api/cloud/") => {
+                if !authorized(&req, args.token.as_deref()) {
+                    respond(req, 401, "text/plain", b"missing or wrong bearer token".to_vec());
+                    continue;
+                }
+                handle_cloud(&cloud, req, args.max_upload);
             }
             (Method::Get, _) => match static_file(&args.www, &url) {
                 Some((bytes, ctype)) => respond(req, 200, ctype, bytes),

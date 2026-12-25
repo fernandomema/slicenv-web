@@ -19,11 +19,27 @@ the browser cannot spawn processes.
 - Export `.gcode.3mf` / `.gcode` and "Save project" are offered as browser downloads
   (`crates/app/src/web_download.rs`; the file is first written to `/download/<name>` in the VFS).
 
+- Persistence verified: wizard skipped once stays skipped after reload. The start-up toast "Could not
+  save engine selection: operation not supported" came from `tempfile::NamedTempFile` (engines.rs,
+  engine_manager.rs, preferences.rs) which needs a real OS file system; they now use `paths::write_atomic`.
+- Slicing is async (`fetch` from a spawned future, `slice_with_engine_async`); the UI stays responsive
+  and Cancel is shown while the server works.
+- Prepare tools tried by hand: select, drag-move, numeric X and scale fields, Rotate X 90, orient, arrange.
+- Server: `SLICENV_WEB_TOKEN` (Bearer on `/api/slice` and `/api/cloud/*`; required to bind beyond
+  127.0.0.1), `--max-upload-mb` (default 200), one slice at a time (429 otherwise), `--timeout-s`
+  (default 900, kills the engine). The page takes the token from `#token=...` in the URL.
+- wasm size: 43.7 MB (release) -> 34.0 MB (`--profile web`, strip, no name section). `wasm-opt` is not
+  installed here; it would shave more.
+- Native tests: slicer/project/paths/gcode/settings pass except two tests that need a locally installed
+  engine/profile (`engine_slices_like_system_presets_without_slicenv`, `live_a1_roundtrip_when_installed`);
+  they fail on this machine's Orca 2.5.4 install ("system" profile dir missing, no "Bambu Lab A1 0.4 nozzle").
+  Not compared against upstream HEAD.
+
 ## Not working / missing
 
-- Persistence: the VFS is in memory (preferences, user presets, projects vanish on reload,
-  the setup wizard shows again; Esc skips it). Next: OPFS or IndexedDB behind `paths::vfs`.
-- Slicing blocks the UI thread (synchronous XHR from the job closure). Next: Web Worker + fetch.
+- Persistence is one IndexedDB blob of the in-memory VFS (saved every 2 s when something changed;
+  engine data, /tmp, uploads, downloads and slice caches are excluded). Opened projects are not kept.
+- Slice progress is only the elapsed timer (the server answers when done; no percentage).
 - `geometry` (manifold C++): boolean operations return "not available in the browser build"
   (plate/object preview of cuts, split by plane).
 - LAN printers (MQTT/FTPS/camera/discovery), MCP server, file watchers, library folder picker:
@@ -33,7 +49,6 @@ the browser cannot spawn processes.
 - Wasm is 43 MB unoptimised (no wasm-opt/strip yet); needs WebGPU (the viewer uses vertex-stage
   storage buffers, no WebGL2 fallback).
 - Not tried: the community WASM engine (JoshTheDerf/orcaslicer-wasm), so no server-less slicing.
-- Tests of slicer/project were not recompiled after the `std::fs` -> `paths::fs` rename.
 
 ## How the port is organised
 
@@ -60,3 +75,73 @@ target-web/debug/slicenv-web-server --www crates/app/www \
 ```
 `--engine` can be any Bambu Studio/OrcaSlicer binary (`--kind orca`); `--profiles` is its `resources/profiles`.
 No COOP/COEP headers are needed (single-threaded wasm).
+
+## Printing from the browser (Bambu Cloud only)
+
+Constraints: cloud only (no LAN mode), the native network plugin cannot run in a browser, the browser
+must never see the Bambu token.
+
+Design: `slicenv-web-server` is the cloud gateway (`crates/web-server/src/cloud.rs`). Token and uid are in
+`<data-dir>/cloud.json` (0600; default `~/.local/share/slicenv-web`), never sent to the page nor logged.
+
+| Endpoint | What it does |
+|---|---|
+| `GET /api/cloud/status` | `{logged_in}` |
+| `POST /api/cloud/login` `{email}` / `{email, code}` | Bambu e-mails a code / login with it |
+| `POST /api/cloud/token` `{token}` | adopt a token the user copied from their own browser session |
+| `GET /api/cloud/printers` | account printers (LAN access code is NOT forwarded) |
+| `GET /api/cloud/ams?dev=` | AMS trays and external spool from an MQTT `pushall` |
+| `POST /api/cloud/print?dev=&opts=` body = `.gcode.3mf` | upload + task + MQTT `project_file`, returns the printer's reply |
+
+The app's "Send to printer" button (web build) opens a panel (index.html, `window.slicenvPrint`) with login,
+printer, AMS slot per filament (`ams_mapping`), timelapse / bed leveling / flow calibration and a confirm.
+
+Cloud flow implemented (steps as documented by the community; none is official):
+1. `POST /v1/iot-service/api/user/project` -> presigned `upload_url`; PUT a config-only 3MF (the package
+   minus its G-code; a guess, see below); `PUT .../notification` + poll.
+2. `GET .../user/upload?model_id&profile_id&project_id&filename&md5&size` -> presigned URL; PUT the real
+   `.gcode.3mf`; `PATCH .../project/{id}` with `profile_print_3mf`.
+3. `POST /v1/user-service/my/task` (`mode: cloud_file`, Bambu Connect headers).
+4. MQTT `us.mqtt.bambulab.com:8883`, user `u_<uid>`, password = access token, publish
+   `device/<dev_id>/request` `{"print": {"command": "project_file", "param": "Metadata/plate_N.gcode", ...}}`
+   with the S3 URL converted to the dual-stack virtual-hosted form; read the answer on `.../report`.
+
+Sources: OpenBambuAPI `mqtt.md` and `cloud-http.md` (github.com/Doridian/OpenBambuAPI), the boo-cloud
+research notes `docs/cloud-print-research.md` (github.com/estampo/boo-cloud), and how print-crm's
+`bambu/cloud.ts` and `monitor.ts` do login, device list and MQTT status (read only).
+
+### Known blocker: signed commands
+
+boo-cloud's notes say cloud `print` commands (`project_file`, pause, resume, stop) must carry an RSA-SHA256
+signature header (`sign_ver`, `sign_alg`, `sign_string`, `cert_id`, `payload_len`) on firmware from
+January 2025, with a per-installation certificate that only the signed Bambu network plugin holds; their
+HTTP steps return 200 but the printer rejects the unsigned MQTT command. The gateway sends it unsigned
+and returns the printer's reply, so the first real send shows whether this A1's firmware accepts it
+(older firmware or "Authorization control" off does). Reading AMS (`pushall`) is not signed. We do not
+fake the plugin's signature. If rejected, the options are:
+- Hand-off: the app already exports the `.gcode.3mf`; send it from Bambu Studio / Bambu Connect / Handy.
+- Use the cloud task created in step 3 (it lists the file in the account) and start it from Handy.
+- Delegate to print-crm, which already has the cloud account and a monitor: the web app POSTs the
+  `.gcode.3mf` to a CRM upload endpoint and the CRM queues it. Needs: an authenticated upload endpoint
+  that accepts a gcode.3mf plus plate/filament metadata, mapping it to an order/plate, and a print action
+  there. Not implemented (print-crm untouched). It does not remove the signing question either.
+
+Cloudflare: Bambu endpoints can answer 403 with an HTML bot page. The gateway reports it and does not
+work around it; the fallback is pasting a token copied from the user's own browser session.
+
+### Verified (mock, no real cloud, no real login)
+
+`tools/web-server/mock_bambu.py` mocks the HTTP API and an MQTT broker. With
+`SLICENV_BAMBU_API=http://127.0.0.1:P SLICENV_BAMBU_MQTT=127.0.0.1:Q` the whole flow ran from the browser:
+panel login by token, printer list, AMS read, send. The mock recorded every request (Bearer token OK,
+client headers, bodies, md5, MQTT credentials `u_<uid>`) and the exact `project_file` message, e.g.
+`param Metadata/plate_1.gcode`, `ams_mapping [0]`, `use_ams true`, `bed_leveling`/`flow_cali`, `subtask_name`.
+Unit tests cover the message shape and the S3 URL conversion.
+
+### First real send (for the user)
+
+1. Start the server with `SLICENV_WEB_TOKEN=<long random>` and open `http://127.0.0.1:18770/#token=<same>`.
+2. Slice, press "Send to printer", log in with the e-mailed code (or paste a token), pick the printer,
+   Read AMS, map filaments, Send. Watch the "printer reply".
+3. Unverified against the real cloud: field names (`bed_leveling` vs `bed_levelling`), the config-only
+   3MF, the exact task/ID fields, `x-bbl-client-*` header values and signing acceptance.

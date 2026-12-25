@@ -1,6 +1,8 @@
 //! Browser build: "Save as" has no file system dialog. Saves go to `/download/<name>` in the
 //! in-memory file system and `offer` then hands the bytes to the browser as a download.
 use std::path::{Path, PathBuf};
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen::JsCast as _;
 
 /// Where the user wants to save. Native: the system dialog. Browser: a fixed virtual path.
 pub fn prompt_new_path(
@@ -47,4 +49,35 @@ fn download(path: &Path) -> Result<(), wasm_bindgen::JsValue> {
     a.set_download(&path.file_name().unwrap_or_default().to_string_lossy());
     a.click();
     web_sys::Url::revoke_object_url(&url)
+}
+
+/// Browser: hand the sliced package to the page's cloud-print panel (`window.slicenvPrint`,
+/// index.html), which talks to the gateway (`/api/cloud/*`). Returns false if there is no panel.
+#[cfg(target_arch = "wasm32")]
+pub fn open_cloud_print(path: &Path, plate: u32, name: &str) -> bool {
+    use std::io::Read as _;
+    let Some(bytes) = paths::vfs::get(path) else { return false };
+    // Filaments of this plate from slice_info.config: [{id, type, color}]
+    let mut filaments = Vec::new();
+    if let Ok(mut zip) = zip::ZipArchive::new(std::io::Cursor::new(&bytes))
+        && let Ok(mut f) = zip.by_name("Metadata/slice_info.config")
+    {
+        let mut xml = String::new();
+        let _ = f.read_to_string(&mut xml);
+        for tag in xml.split("<filament ").skip(1) {
+            let tag = tag.split('>').next().unwrap_or("");
+            let attr = |k: &str| tag.split(&format!("{k}=\"")).nth(1).and_then(|r| r.split('"').next()).unwrap_or("").to_owned();
+            filaments.push(serde_json::json!({"id": attr("id"), "type": attr("type"), "color": attr("color")}));
+        }
+    }
+    let Some(window) = web_sys::window() else { return false };
+    let Ok(f) = js_sys::Reflect::get(&window, &"slicenvPrint".into()) else { return false };
+    let Ok(f) = f.dyn_into::<js_sys::Function>() else { return false };
+    let args = js_sys::Array::of4(
+        &js_sys::Uint8Array::from(bytes.as_slice()),
+        &plate.into(),
+        &name.into(),
+        &serde_json::to_string(&filaments).unwrap_or_default().into(),
+    );
+    f.apply(&wasm_bindgen::JsValue::NULL, &args).is_ok()
 }
