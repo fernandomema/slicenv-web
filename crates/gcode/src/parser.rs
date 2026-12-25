@@ -1,4 +1,4 @@
-use std::fs;
+use paths::fs;
 use std::path::Path;
 use std::time::Duration;
 

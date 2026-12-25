@@ -2086,6 +2086,7 @@ version = "0.1.8"
 dependencies = [
  "anyhow",
  "glam",
+ "paths",
  "serde_json",
 ]
 

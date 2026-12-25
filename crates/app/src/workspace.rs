@@ -1208,8 +1208,6 @@ impl Workspace {
             target,
             move || {
                 let _span = paths::profile::Span::new("slice::background");
-                #[cfg(target_arch = "wasm32")]
-                web_sys::console::log_1(&"SLDBG start".into());
                 cancellation.check()?;
                 let input_dir = paths::tempdir()?;
                 let (path, substitutions) = {
@@ -1219,8 +1217,6 @@ impl Workspace {
                 };
                 cancellation.check()?;
                 request.input = path;
-                #[cfg(target_arch = "wasm32")]
-                web_sys::console::log_1(&"SLDBG prepared".into());
                 let mut output = {
                     let _s = paths::profile::Span::new("slice::engine");
                     slicer::slice_with_engine_cancellable(&engine, &store, &request, &cancellation)?

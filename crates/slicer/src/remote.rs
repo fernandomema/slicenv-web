@@ -20,6 +20,8 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use paths::PathExt as _;
+
 use crate::{SliceWarning, cli::Prepared};
 
 pub const CONTRACT_VERSION: u32 = 1;
@@ -141,6 +143,12 @@ pub fn serve_job(
     out.write_all(&serde_json::to_vec(&result)?)?;
     out.start_file("out.gcode.3mf", zip_options())?;
     out.write_all(&paths::fs::read(&output.gcode_3mf)?)?;
+    // The preview reads `plate_N.gcode` next to the 3MF; the engine leaves it in the work dir.
+    let gcode = output.gcode_3mf.with_file_name(format!("plate_{}.gcode", meta.plate));
+    if gcode.vis_file() {
+        out.start_file("plate.gcode", zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated))?;
+        out.write_all(&paths::fs::read(gcode)?)?;
+    }
     Ok(out.finish()?.into_inner())
 }
 
@@ -153,15 +161,16 @@ pub(crate) fn run_remote(
     cancellation: &crate::SliceCancellation,
 ) -> Result<crate::SliceOutput> {
     cancellation.check()?;
-    web_sys::console::log_1(&"SLDBG remote".into());
     let body = pack(prepared)?;
-    web_sys::console::log_1(&format!("SLDBG packed {}", body.len()).into());
     let base = paths::var_os("SLICENV_SLICE_SERVER").map(|v| v.to_string_lossy().into_owned()).unwrap_or_default();
     let reply = xhr_post(&format!("{base}/api/slice"), body)?;
     let mut zip = zip::ZipArchive::new(Cursor::new(reply.as_slice())).context("server reply is not a zip")?;
     let result: ResultMeta = serde_json::from_slice(&read_entry(&mut zip, "result.json")?)?;
     let gcode_3mf = prepared.work.join(&prepared.output_name);
     paths::fs::write(&gcode_3mf, read_entry(&mut zip, "out.gcode.3mf")?)?;
+    if let Ok(gcode) = read_entry(&mut zip, "plate.gcode") {
+        paths::fs::write(gcode_3mf.with_file_name(format!("plate_{}.gcode", prepared.request.plate)), gcode)?;
+    }
     Ok(crate::SliceOutput {
         gcode_3mf,
         print_time: Duration::from_secs_f64(result.print_time_s),

@@ -22,7 +22,7 @@ pub struct EngineReport {
 impl EngineReport {
     /// Читає `result.json`; `plate` — номер пластини (якщо пластина одна, номер не потрібен).
     pub fn read(path: &Path, plate: Option<u32>) -> Option<Self> {
-        let text = std::fs::read_to_string(path).ok()?;
+        let text = paths::fs::read_to_string(path).ok()?;
         Self::parse(&text, plate)
     }
 
