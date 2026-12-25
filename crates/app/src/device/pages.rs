@@ -155,19 +155,28 @@ pub(super) fn main_pane(
             } else {
                 tr("Додайте принтер у локальній мережі, через Bambu Cloud або Klipper. Нарізка й експорт G-code працюють і без нього.")
             };
+            #[cfg(target_arch = "wasm32")]
+            return div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .p(px(24.))
+                .child(
+                    div()
+                        .w(px(480.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(10.))
+                        .child(div().text_sm().whitespace_normal().child(text))
+                        .child(crate::web_cloud::shared(window, cx)),
+                )
+                .into_any_element();
+            #[cfg(not(target_arch = "wasm32"))]
             ui::empty_state(
                 IconName::Printer,
                 "Принтер ще не під’єднано",
                 text,
-                if cfg!(target_arch = "wasm32") {
-                    // no LAN/Klipper/plug-in printers in the browser: only the gateway sign-in
-                    vec![ui::accent_button("device-web-login", IconName::Cloud, "Увійти в Bambu Cloud", true)
-                        .on_click(|_, _, _| {
-                            #[cfg(target_arch = "wasm32")]
-                            crate::web_download::open_cloud_login();
-                        })
-                        .into_any_element()]
-                } else {
+                {
                     vec![
                         ui::accent_button("device-empty-add", IconName::Plus, "Додати принтер", true)
                             .on_click(cx.listener(|ws, _, window, cx| ws.open_add_printer(window, cx)))

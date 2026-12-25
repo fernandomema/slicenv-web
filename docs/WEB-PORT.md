@@ -93,8 +93,16 @@ Design: `slicenv-web-server` is the cloud gateway (`crates/web-server/src/cloud.
 | `GET /api/cloud/ams?dev=` | AMS trays and external spool from an MQTT `pushall` |
 | `POST /api/cloud/print?dev=&opts=` body = `.gcode.3mf` | upload + task + MQTT `project_file`, returns the printer's reply |
 
-The app's "Send to printer" button (web build) opens a panel (index.html, `window.slicenvPrint`) with login,
-printer, AMS slot per filament (`ams_mapping`), timelapse / bed leveling / flow calibration and a confirm.
+The app's "Send to printer" button (web build) opens a native gpui dialog (`crates/app/src/web_cloud.rs`, same look as the desktop
+"Send to printer" modal): account/printers, AMS slot per filament (`ams_mapping`, colour swatches),
+bed leveling / flow / vibration / timelapse toggles, summary (time, grams, filaments), printer reply or
+error inside the dialog. If not signed in it shows the login there. The same `Account` view is shared
+(gpui global) by the wizard Connection step and the Devices screen: e-mail -> Send code -> code -> Sign in
+(30 s before "Send again"), collapsed "paste a token", connected state with printers, online status, AMS, Sign out.
+The old HTML panel was removed. Shortcut: the chosen printer / toggles are not persisted between sessions.
+Login 400: the gateway now sends content-type + accept on every call like the working CRM client, trims
+e-mail/code and labels the failing step; the exact cause of the user's 400 could not be determined without a real
+attempt (likely a wrong/expired code: each "Send code" invalidates the previous one).
 
 Cloud flow implemented (steps as documented by the community; none is official):
 1. `POST /v1/iot-service/api/user/project` -> presigned `upload_url`; PUT a config-only 3MF (the package
@@ -151,7 +159,7 @@ Unit tests cover the message shape and the S3 URL conversion.
 - Welcome wizard, Connection step, Devices empty state and the dock's "Bambu Cloud" row no longer show
   "Bambu Cloud is not supported on this OS" / LAN discovery / "Go online". They show one note: print
   from the browser with "Send to printer" after slicing, Bambu Cloud only. The Devices screen has a
-  "Sign in to Bambu Cloud" button that opens the same gateway panel without a job.
+  native Bambu Cloud account view (same component as the wizard step).
 - The wizard completes with no account or printer (printer models can be ticked in its Printer step),
   and stays closed after a reload (verified from a clean IndexedDB: `/?reset` forgets saved state).
 - Left as is: the wizard's Network step text still lists LAN/Klipper under "works without the internet",

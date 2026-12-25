@@ -2678,9 +2678,16 @@ fn connection_step(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Wor
     let z = zed();
     // Browser: no LAN, no plugin; printing goes through the gateway panel after slicing.
     if cfg!(target_arch = "wasm32") {
+        #[cfg(target_arch = "wasm32")]
         return div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
             .child(note(IconName::Info, z.text_muted, tr(crate::web_download::WEB_CLOUD_NOTE)))
+            .child(crate::web_cloud::shared(window, cx))
             .into_any_element();
+        #[cfg(not(target_arch = "wasm32"))]
+        return div().into_any_element();
     }
     let Some(w) = &ws.wizard else {
         return div().into_any_element();

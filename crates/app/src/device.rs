@@ -2891,15 +2891,10 @@ impl Workspace {
     }
 
     pub fn open_print_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // Browser: printing goes through the gateway panel in the page (cloud only).
+        // Browser: native cloud-only dialog (gateway at /api/cloud).
         #[cfg(target_arch = "wasm32")]
-        if let crate::workspace::SliceState::Done(out) = &self.slice_state
-            && let Some(plate) = self.plate_to_slice()
-        {
-            let name = self.model_name.to_string();
-            if crate::web_download::open_cloud_print(&out.gcode_3mf, plate, name.trim_end_matches(".3mf").trim_end_matches(".stl")) {
-                return;
-            }
+        if self.open_web_print_dialog(window, cx) {
+            return;
         }
         if !self.can_send_print() {
             return;

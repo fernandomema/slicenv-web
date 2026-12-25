@@ -3,6 +3,8 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod support_fins;
 mod web_download;
+#[cfg(target_arch = "wasm32")]
+mod web_cloud;
 mod assembly;
 mod boolean_cache;
 mod assets;
