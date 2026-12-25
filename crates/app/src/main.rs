@@ -122,6 +122,7 @@ gpui::actions!(
 /// Ідентифікатор застосунку: Wayland app_id, .desktop-файл, Windows AppUserModelID.
 const APP_ID: &str = "app.borys.slicenv";
 
+#[cfg(not(target_arch = "wasm32"))]
 fn main() {
     // До міграції й будь-якого доступу до XDG-каталогів: smoke-тест пакетів.
     if matches!(std::env::args().nth(1).as_deref(), Some("--version" | "-V")) {
@@ -175,7 +176,41 @@ fn main() {
         }
     };
 
-    application()
+    run_app(renderer, library_dir, open_file, cloud, cloud_shutdown);
+}
+
+
+#[cfg(target_arch = "wasm32")]
+fn main() {
+    gpui_platform::web_init();
+    paths::offline::set(true);
+    let language = preferences::Preferences::load().unwrap_or_default().language;
+    if let Err(e) = i18n::set_language(&language) {
+        web_sys::console::warn_1(&format!("Language pack: {e:#}").into());
+    }
+    let (cloud, cloud_shutdown) = device::spawn_cloud();
+    wasm_bindgen_futures::spawn_local(async move {
+        match Renderer::new_async().await {
+            Ok(renderer) => run_app(renderer, None, None, cloud, cloud_shutdown),
+            Err(err) => web_sys::console::error_1(
+                &format!("3D renderer failed (WebGPU required): {err:#}").into(),
+            ),
+        }
+    });
+}
+
+fn run_app(
+    renderer: Renderer,
+    library_dir: Option<PathBuf>,
+    open_file: Option<PathBuf>,
+    cloud: device::CloudLink,
+    cloud_shutdown: device::CloudShutdown,
+) {
+    #[cfg(not(target_arch = "wasm32"))]
+    let app = application();
+    #[cfg(target_arch = "wasm32")]
+    let app = gpui_platform::single_threaded_web();
+    app
         .with_assets(assets::Assets)
         .run(move |cx: &mut App| {
             // Windows: AppUserModelID процесу — той самий, що в ярлику Inno Setup

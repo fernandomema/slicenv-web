@@ -1,0 +1,9 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Slicenv (web, experimental)</title>
+<style>html,body{margin:0;height:100%;background:#1e1e22;color:#ddd;font:14px system-ui;overflow:hidden}</style>
+<script type="module">
+  import init from "./pkg/slicenv.js";
+  if (!navigator.gpu) document.body.textContent = "WebGPU is required (Chrome/Edge).";
+  else init().catch((e) => { document.body.textContent = "error: " + e; console.error(e); });
+</script>

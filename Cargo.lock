@@ -198,7 +198,6 @@ dependencies = [
  "futures",
  "gcode",
  "geometry",
- "getrandom 0.2.17",
  "glam",
  "gpui-component",
  "gpui-kit-assets",
