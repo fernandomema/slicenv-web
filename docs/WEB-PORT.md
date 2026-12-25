@@ -205,3 +205,20 @@ screen and Bambu Handy showed the job without cover. `crates/web-server/src/thum
 from the job's input 3MF in the first filament colour, and adds the four `thumbnail_file/thumbnail_no_light_file/top_file/pick_file`
 keys. The plugin reads the cover from the package like Bambu Studio does (`PrintRequest` has no cover field).
 Shortcut: flat-shaded model only (no bed, no supports/paint colours), single filament colour.
+
+## Deployment behind the CRM (print.servitimo.net/slicer)
+
+See `deploy/README.md` (Dockerfile, compose, Traefik labels). Server flags: `--base-path /slicer` (the client derives its prefix
+from `location.pathname`, so `/api/*`, `/profiles.tar.gz` and `/assets/*` follow it; root access keeps working),
+`--trust-forward-auth` + `SLICENV_PROXY_SECRET` (requests need `X-Proxy-Secret`, compared in constant time; non-loopback bind
+requires the secret), `/healthz` is the only open route, plus `nosniff`, `X-Frame-Options`, a CSP on the HTML and no CORS.
+Verified in Chrome behind a local prefix-keeping proxy: app, slice and cloud panel work under `/slicer/`.
+
+### Bambu account of the CRM
+`--crm-token-url <url>` + env `CRM_INTERNAL_SECRET`: the server asks the CRM (`GET /api/internal/bambu-token`, Bearer secret, internal
+Docker network, 404 if the CRM has no secret, 403 through the public proxy) for its Bambu access token and signs the plugin in with
+`login_with_tokens` (access token only, empty refresh token). Used automatically when there is no own session (retry at most once a
+minute) and by the button "Use the Bambu account of the CRM" (`POST /api/cloud/crm`; `crm_available` in the status). The token never
+reaches the browser and is never logged or echoed in errors. Tested against a mock CRM for 404 / 410 / 403 / unreachable only.
+Unverified: whether the plugin keeps the session alive with an empty refresh token until the CRM token's own expiry (about 90 days), and
+the whole success path with a real token (needs the user to try it once).

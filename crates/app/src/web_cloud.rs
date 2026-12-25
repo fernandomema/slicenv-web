@@ -158,6 +158,7 @@ pub struct Account {
     /// From /api/cloud/status: the server-side Bambu plugin is missing / failed to load.
     plugin_problem: Option<String>,
     studio_session: bool,
+    crm_account: bool,
     _subs: Vec<gpui::Subscription>,
 }
 
@@ -196,6 +197,7 @@ impl Account {
             ams_rev: 0,
             plugin_problem: None,
             studio_session: false,
+            crm_account: false,
             _subs: subs,
         };
         this.refresh(cx);
@@ -222,6 +224,10 @@ impl Account {
                 if let Ok(s) = &status {
                     let p = &s["plugin"];
                     this.studio_session = s["studio_session_available"] == true;
+                    this.crm_account = s["crm_available"] == true;
+                    if let Some(n) = s["note"].as_str() {
+                        this.error = Some(n.to_owned());
+                    }
                     this.plugin_problem = match p["state"].as_str() {
                         Some("missing") => Some(tr("El servidor no encuentra el plugin de red de Bambu Lab: instálalo en el servidor o actívalo con --allow-plugin-download.")),
                         Some("error") => Some(format!("{} {}", tr("El plugin de Bambu no se pudo cargar en el servidor:"), p["error"].as_str().unwrap_or_default())),
@@ -419,6 +425,7 @@ impl Render for Account {
             Stage::SignedOut => {
                 let code_sent = self.sent_at.is_some();
                 let studio = self.studio_session;
+                let crm = self.crm_account;
                 let can_resend = self.sent_at.is_none_or(|t| t.elapsed() >= RESEND_AFTER);
                 body = body
                     .children(self.plugin_problem.clone().map(|p| banner(IconName::CircleAlert, z.warning, p)))
@@ -455,6 +462,12 @@ impl Render for Account {
                                             .on_click(cx.listener(|this, _, _, cx| this.login(cx))),
                                     ),
                             )
+                    })
+                    .when(crm, |d| {
+                        d.child(div().flex().child(
+                            ui::accent_button("wc-crm", IconName::User, tr("Використати акаунт Bambu з CRM"), true)
+                                .on_click(cx.listener(|this, _, _, cx| this.sign_in("crm", json!({}), cx))),
+                        ))
                     })
                     .when(studio, |d| {
                         d.child(div().flex().child(

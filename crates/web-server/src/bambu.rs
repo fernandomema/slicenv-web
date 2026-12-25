@@ -29,6 +29,7 @@ enum Cmd {
     Login(String, String),
     Token(String),
     Studio,
+    Crm,
     Logout,
     Printers,
     Ams(String),
@@ -54,6 +55,8 @@ pub struct Config {
     pub allow_plugin_download: bool,
     /// Plugins found before the data dir was redirected (e.g. the desktop app's managed copy).
     pub preexisting: Vec<InstalledPlugin>,
+    /// CRM internal endpoint (server to server) with the shared secret from `CRM_INTERNAL_SECRET`.
+    pub crm: Option<(String, String)>,
 }
 
 /// Closed plugin candidates only: the third-party open plugin (OBN) needs an explicit user choice.
@@ -67,10 +70,11 @@ impl Gateway {
         let info = Arc::new(Mutex::new(json!({"logged_in": false, "plugin": {"state": "starting"}})));
         let shared = info.clone();
         std::thread::spawn(move || {
-            let mut w = Worker { config, live: None, printers: None, note: None, info: shared, plugin_error: None };
+            let mut w = Worker { crm_tried: None, config, live: None, printers: None, note: None, info: shared, plugin_error: None };
             w.publish();
             // Load the plugin right away (no login) so status can say whether it works.
             w.ensure_client(false).map_err(|e| w.plugin_error = Some(format!("{e:#}"))).ok();
+            w.crm_auto();
             w.publish();
             for Msg { cmd, reply } in rx {
                 let r = w.handle(cmd);
@@ -102,6 +106,9 @@ impl Gateway {
     pub fn use_studio_session(&self) -> Result<()> {
         self.call(Cmd::Studio).map(|_| ())
     }
+    pub fn use_crm_account(&self) -> Result<()> {
+        self.call(Cmd::Crm).map(|_| ())
+    }
     pub fn logout(&self) {
         let _ = self.call(Cmd::Logout);
     }
@@ -126,6 +133,7 @@ struct Live {
 
 struct Worker {
     config: Config,
+    crm_tried: Option<Instant>,
     live: Option<Live>,
     printers: Option<(Instant, Value)>,
     note: Option<String>,
@@ -171,6 +179,7 @@ impl Worker {
                 "can_install": self.config.allow_plugin_download && plugin.is_none(),
             },
             "studio_session_available": studio,
+            "crm_available": self.config.crm.is_some(),
             "note": self.note,
         });
     }
@@ -211,6 +220,35 @@ impl Worker {
             let _ = live.events.recv_timeout(Duration::from_millis(100));
         }
         Ok(())
+    }
+
+    /// Signs in with the CRM's Bambu account when there is no session of our own (at most once a minute).
+    fn crm_auto(&mut self) {
+        if self.config.crm.is_none() || self.logged_in() || self.crm_tried.is_some_and(|t| t.elapsed() < Duration::from_secs(60)) {
+            return;
+        }
+        self.crm_tried = Some(Instant::now());
+        if let Err(e) = self.crm_login() {
+            self.note = Some(format!("{e:#}"));
+        }
+    }
+
+    /// Server-to-server: asks the CRM for its Bambu access token. The token only lives in memory here and in the
+    /// plugin session; errors never include it (the request carries no token and the reply is parsed, not echoed).
+    fn crm_login(&mut self) -> Result<()> {
+        let (url, secret) = self.config.crm.clone().context("the CRM account is not configured (--crm-token-url)")?;
+        let reply = ureq::get(&url).set("Authorization", &format!("Bearer {secret}")).timeout(Duration::from_secs(10)).call().map_err(|e| match e {
+            ureq::Error::Status(404, _) => anyhow::anyhow!("the CRM has no Bambu account (or the internal endpoint is off)"),
+            ureq::Error::Status(410, _) => anyhow::anyhow!("the CRM's Bambu token has expired: sign in again in the CRM"),
+            ureq::Error::Status(code, _) => anyhow::anyhow!("the CRM refused the request (HTTP {code})"),
+            ureq::Error::Transport(_) => anyhow::anyhow!("the CRM is not reachable"),
+        })?;
+        let v: Value = serde_json::from_str(&reply.into_string().unwrap_or_default()).map_err(|_| anyhow::anyhow!("unexpected reply from the CRM"))?;
+        let token = v["token"].as_str().filter(|t| !t.is_empty()).context("unexpected reply from the CRM")?.to_owned();
+        let expires_in = v["expires_in"].as_f64().unwrap_or(7_776_000.0);
+        // shortcut: the CRM keeps no refresh token, so when it expires the plugin session ends; the next
+        // auto/click re-reads the CRM, which needs its own sign-in renewed.
+        self.login_with(&Tokens { access_token: token, refresh_token: String::new(), expires_in, refresh_expires_in: 0.0 })
     }
 
     fn login_with(&mut self, tokens: &Tokens) -> Result<()> {
@@ -260,6 +298,10 @@ impl Worker {
                 anyhow::ensure!(self.logged_in(), "the Bambu Studio session is not valid any more");
                 Ok(json!({}))
             }
+            Cmd::Crm => {
+                self.crm_login()?;
+                Ok(json!({}))
+            }
             Cmd::Logout => {
                 if let Some(live) = self.live.take() {
                     let _ = live.client.logout();
@@ -291,6 +333,7 @@ impl Worker {
 
     fn need_login(&mut self) -> Result<()> {
         self.ensure_client(true)?;
+        self.crm_auto();
         anyhow::ensure!(self.logged_in(), "not logged in to Bambu Cloud");
         let live = self.live.as_ref().unwrap();
         if !live.client.is_server_connected()? {

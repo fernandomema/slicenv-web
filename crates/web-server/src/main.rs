@@ -36,6 +36,7 @@ struct Args {
     legacy_gateway: bool,
     allow_studio_session: bool,
     allow_plugin_download: bool,
+    crm_token_url: Option<String>,
 }
 
 fn parse_args() -> Result<Args> {
@@ -58,6 +59,7 @@ fn parse_args() -> Result<Args> {
         legacy_gateway: false,
         allow_studio_session: false,
         allow_plugin_download: false,
+        crm_token_url: None,
         data_dir: std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join(".local/share/slicenv-web"),
     };
     let mut it = std::env::args().skip(1);
@@ -84,6 +86,7 @@ fn parse_args() -> Result<Args> {
             "--trust-forward-auth" => a.trust_forward_auth = true,
             "--proxy-secret" => a.proxy_secret = Some(value()?),
             "--legacy-http-gateway" => a.legacy_gateway = true,
+            "--crm-token-url" => a.crm_token_url = Some(value()?),
             "--allow-studio-session" => a.allow_studio_session = true,
             "--allow-plugin-download" => a.allow_plugin_download = true,
             "--timeout-s" => a.timeout = std::time::Duration::from_secs(value()?.parse()?),
@@ -233,6 +236,10 @@ fn handle_cloud(cloud: &Backend, mut req: Request, url: &str, max_upload: u64) {
             Backend::Plugin(g) => g.use_studio_session().map(|_| cloud.status()),
             Backend::Legacy(_) => bail!("not available with --legacy-http-gateway"),
         },
+        (Method::Post, "/api/cloud/crm") => match cloud {
+            Backend::Plugin(g) => g.use_crm_account().map(|_| cloud.status()),
+            Backend::Legacy(_) => bail!("not available with --legacy-http-gateway"),
+        },
         (Method::Post, "/api/cloud/plugin/install") => match cloud {
             Backend::Plugin(g) => g.install_plugin(),
             Backend::Legacy(_) => bail!("not available with --legacy-http-gateway"),
@@ -330,6 +337,8 @@ fn main() -> Result<()> {
             allow_studio_session: args.allow_studio_session,
             allow_plugin_download: args.allow_plugin_download,
             preexisting,
+            // The secret comes from the environment only (it would show up in `ps` as a flag).
+            crm: args.crm_token_url.clone().zip(std::env::var("CRM_INTERNAL_SECRET").ok().filter(|s| !s.is_empty())),
         }))
     };
     let server = Server::http(format!("{}:{}", args.bind, args.port)).map_err(|e| anyhow::anyhow!("{e}"))?;

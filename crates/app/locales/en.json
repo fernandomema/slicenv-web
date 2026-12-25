@@ -2555,5 +2555,6 @@
   "Читаю AMS…": "Reading the AMS…",
   "El servidor no encuentra el plugin de red de Bambu Lab: instálalo en el servidor o actívalo con --allow-plugin-download.": "The server cannot find the Bambu Lab network plugin: install it on the server or enable --allow-plugin-download.",
   "El plugin de Bambu no se pudo cargar en el servidor:": "The Bambu plugin could not be loaded on the server:",
-  "Використати сесію Bambu Studio цього комп’ютера": "Use the Bambu Studio session of this computer"
+  "Використати сесію Bambu Studio цього комп’ютера": "Use the Bambu Studio session of this computer",
+  "Використати акаунт Bambu з CRM": "Use the Bambu account of the CRM"
 }
