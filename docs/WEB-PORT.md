@@ -166,3 +166,31 @@ Unit tests cover the message shape and the S3 URL conversion.
   and the "+" in the printers dock still opens the desktop add-printer dialog (LAN/Klipper).
 - The server sends `Cache-Control: no-cache` for static files, so a rebuilt wasm shows on reload
   (needs the new server binary; an already running older server keeps the old headers).
+
+
+## Cloud gateway on the official Bambu plugin (default)
+
+`crates/web-server/src/bambu.rs` replaces the unsigned HTTP+MQTT gateway as the default backend; same
+`/api/cloud/*` endpoints, so the native UI is unchanged. It uses the `cloud` crate (the same code as the desktop
+app): one worker thread owns the plugin `Client` (agent is thread-bound); the browser never sees tokens.
+
+- Plugin: reuses an installed one (`find_plugins`, closed Bambu plugin only; the third-party open plugin is never
+  picked). Found before `XDG_DATA_HOME` is redirected to `<data-dir>/xdg`, so the desktop app's own session is
+  never shared. On this machine it loads the desktop app's managed 02.08.04.60 (the Bambu Studio one is 02.05, unsupported).
+- Login: e-mail code via `cloud::account::Login` (curl transport, Bambu Studio headers; Cloudflare does not block it),
+  then `login_with_tokens`; pasted access token also goes through `login_with_tokens` (no refresh token).
+  `POST /api/cloud/studio` reuses the Bambu Studio / OrcaSlicer session of this machine, only if the server runs with
+  `--allow-studio-session` and the user clicks the button. Wrong/expired code gives Bambu's code 1/2 messages.
+- Printers: `client.printers()` (cached 45 s: Bambu rate-limits the list). AMS: `subscribe` + `request_status`, first
+  status patch with `print.ams`. Print: `start_print` with the file written to `<scratch>/cloud-print`, AMS mapping in
+  the desktop format, bed type read from the 3MF.
+- Flags: `--legacy-http-gateway` keeps the old gateway (`legacy_cloud.rs`, also what the mock tests exercise);
+  `--allow-studio-session`; `--allow-plugin-download` enables `POST /api/cloud/plugin/install` (downloads the closed
+  plugin from Bambu's servers, consent recorded; proprietary Bambu software, to be used with your own account on your own server).
+- Status: `GET /api/cloud/status` -> `{logged_in, plugin:{state: loaded|missing|error|unloaded, version, error, can_install}, studio_session_available}`.
+
+Known limits (not verified against real Bambu): the project notes (CLAUDE.md) say the closed plugin answers
+`-26` to cloud prints from software not signed by Bambu; the gateway reports that clearly and sends nothing.
+Login, printer list and AMS use plugin calls that work for the desktop app; code login and `login_with_tokens` were
+never run against a real account here. The plugin runs in-process: a plugin crash takes the server down (the desktop
+app probes in a child process; restart the server if that happens).

@@ -155,6 +155,9 @@ pub struct Account {
     pub ams: Ams,
     /// Bumps whenever `ams` changes, so the print dialog knows to recompute its mapping.
     pub ams_rev: u32,
+    /// From /api/cloud/status: the server-side Bambu plugin is missing / failed to load.
+    plugin_problem: Option<String>,
+    studio_session: bool,
     _subs: Vec<gpui::Subscription>,
 }
 
@@ -191,6 +194,8 @@ impl Account {
             selected: 0,
             ams: Ams::Idle,
             ams_rev: 0,
+            plugin_problem: None,
+            studio_session: false,
             _subs: subs,
         };
         this.refresh(cx);
@@ -214,6 +219,15 @@ impl Account {
                 _ => None,
             };
             this.update(cx, |this, cx| {
+                if let Ok(s) = &status {
+                    let p = &s["plugin"];
+                    this.studio_session = s["studio_session_available"] == true;
+                    this.plugin_problem = match p["state"].as_str() {
+                        Some("missing") => Some(tr("El servidor no encuentra el plugin de red de Bambu Lab: instálalo en el servidor o actívalo con --allow-plugin-download.")),
+                        Some("error") => Some(format!("{} {}", tr("El plugin de Bambu no se pudo cargar en el servidor:"), p["error"].as_str().unwrap_or_default())),
+                        _ => None,
+                    };
+                }
                 match (status, printers) {
                     (Err(e), _) => {
                         this.stage = Stage::SignedOut;
@@ -404,8 +418,10 @@ impl Render for Account {
             }
             Stage::SignedOut => {
                 let code_sent = self.sent_at.is_some();
+                let studio = self.studio_session;
                 let can_resend = self.sent_at.is_none_or(|t| t.elapsed() >= RESEND_AFTER);
                 body = body
+                    .children(self.plugin_problem.clone().map(|p| banner(IconName::CircleAlert, z.warning, p)))
                     .child(muted(tr("Увійдіть в акаунт Bambu: на пошту прийде код. Токен лишається на сервері, у браузер не потрапляє.")))
                     .child(
                         div()
@@ -439,6 +455,12 @@ impl Render for Account {
                                             .on_click(cx.listener(|this, _, _, cx| this.login(cx))),
                                     ),
                             )
+                    })
+                    .when(studio, |d| {
+                        d.child(div().flex().child(
+                            ui::ghost_button("wc-studio", Some(IconName::User), tr("Використати сесію Bambu Studio цього комп’ютера"))
+                                .on_click(cx.listener(|this, _, _, cx| this.sign_in("studio", json!({}), cx))),
+                        ))
                     })
                     .child(
                         div().flex().child(

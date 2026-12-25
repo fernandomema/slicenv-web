@@ -7939,6 +7939,7 @@ name = "web-server"
 version = "0.1.8"
 dependencies = [
  "anyhow",
+ "cloud",
  "flate2",
  "md-5",
  "paths",

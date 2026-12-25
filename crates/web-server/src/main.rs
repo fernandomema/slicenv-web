@@ -9,7 +9,8 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-mod cloud;
+mod bambu;
+mod legacy_cloud;
 
 use anyhow::{Context, Result, bail};
 use slicer::{Engine, EngineKind, SliceCancellation};
@@ -28,6 +29,9 @@ struct Args {
     max_upload: u64,
     timeout: std::time::Duration,
     data_dir: PathBuf,
+    legacy_gateway: bool,
+    allow_studio_session: bool,
+    allow_plugin_download: bool,
 }
 
 fn parse_args() -> Result<Args> {
@@ -44,6 +48,9 @@ fn parse_args() -> Result<Args> {
         token: std::env::var("SLICENV_WEB_TOKEN").ok().filter(|t| !t.is_empty()),
         max_upload: 200 << 20,
         timeout: std::time::Duration::from_secs(900),
+        legacy_gateway: false,
+        allow_studio_session: false,
+        allow_plugin_download: false,
         data_dir: std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join(".local/share/slicenv-web"),
     };
     let mut it = std::env::args().skip(1);
@@ -66,6 +73,9 @@ fn parse_args() -> Result<Args> {
             "--scratch" => a.scratch = value()?.into(),
             "--data-dir" => a.data_dir = value()?.into(),
             "--max-upload-mb" => a.max_upload = value()?.parse::<u64>()? << 20,
+            "--legacy-http-gateway" => a.legacy_gateway = true,
+            "--allow-studio-session" => a.allow_studio_session = true,
+            "--allow-plugin-download" => a.allow_plugin_download = true,
             "--timeout-s" => a.timeout = std::time::Duration::from_secs(value()?.parse()?),
             other => bail!("unknown flag {other}"),
         }
@@ -119,7 +129,64 @@ fn query_param(url: &str, key: &str) -> Option<String> {
     url.split_once('?')?.1.split('&').find_map(|kv| kv.strip_prefix(&format!("{key}=")).map(percent_decode))
 }
 
-fn handle_cloud(cloud: &cloud::Cloud, mut req: Request, max_upload: u64) {
+/// Official-plugin gateway (default) or the old unsigned HTTP+MQTT one (`--legacy-http-gateway`).
+enum Backend {
+    Plugin(bambu::Gateway),
+    Legacy(legacy_cloud::Cloud),
+}
+
+impl Backend {
+    fn status(&self) -> serde_json::Value {
+        match self {
+            Self::Plugin(g) => g.status(),
+            Self::Legacy(c) => c.status(),
+        }
+    }
+    fn send_code(&self, e: &str) -> Result<()> {
+        match self {
+            Self::Plugin(g) => g.send_code(e),
+            Self::Legacy(c) => c.send_code(e),
+        }
+    }
+    fn login_code(&self, e: &str, code: &str) -> Result<()> {
+        match self {
+            Self::Plugin(g) => g.login_code(e, code),
+            Self::Legacy(c) => c.login_code(e, code),
+        }
+    }
+    fn adopt(&self, t: &str) -> Result<()> {
+        match self {
+            Self::Plugin(g) => g.adopt(t),
+            Self::Legacy(c) => c.adopt(t),
+        }
+    }
+    fn logout(&self) {
+        match self {
+            Self::Plugin(g) => g.logout(),
+            Self::Legacy(c) => c.logout(),
+        }
+    }
+    fn printers(&self) -> Result<serde_json::Value> {
+        match self {
+            Self::Plugin(g) => g.printers(),
+            Self::Legacy(c) => c.printers(),
+        }
+    }
+    fn ams(&self, dev: &str) -> Result<serde_json::Value> {
+        match self {
+            Self::Plugin(g) => g.ams(dev),
+            Self::Legacy(c) => c.ams(dev),
+        }
+    }
+    fn print(&self, dev: &str, body: &[u8], o: legacy_cloud::PrintOptions) -> Result<serde_json::Value> {
+        match self {
+            Self::Plugin(g) => g.print(dev, body, o),
+            Self::Legacy(c) => c.print(dev, body, &o),
+        }
+    }
+}
+
+fn handle_cloud(cloud: &Backend, mut req: Request, max_upload: u64) {
     let url = req.url().to_owned();
     let path = url.split('?').next().unwrap_or("").to_owned();
     let mut body = Vec::new();
@@ -146,9 +213,17 @@ fn handle_cloud(cloud: &cloud::Cloud, mut req: Request, max_upload: u64) {
         (Method::Get, "/api/cloud/ams") => cloud.ams(&query_param(&url, "dev").context("dev")?),
         (Method::Post, "/api/cloud/print") => {
             let dev = query_param(&url, "dev").context("dev")?;
-            let opts: cloud::PrintOptions = serde_json::from_str(&query_param(&url, "opts").context("opts")?)?;
-            cloud.print(&dev, &body, &opts)
+            let opts: legacy_cloud::PrintOptions = serde_json::from_str(&query_param(&url, "opts").context("opts")?)?;
+            cloud.print(&dev, &body, opts)
         }
+        (Method::Post, "/api/cloud/studio") => match cloud {
+            Backend::Plugin(g) => g.use_studio_session().map(|_| cloud.status()),
+            Backend::Legacy(_) => bail!("not available with --legacy-http-gateway"),
+        },
+        (Method::Post, "/api/cloud/plugin/install") => match cloud {
+            Backend::Plugin(g) => g.install_plugin(),
+            Backend::Legacy(_) => bail!("not available with --legacy-http-gateway"),
+        },
         _ => bail!("unknown cloud endpoint"),
     })();
     match result {
@@ -203,7 +278,26 @@ fn main() -> Result<()> {
     println!("profiles: {} bytes (tar.gz) for {:?}", profiles.len(), args.vendors);
     std::fs::create_dir_all(&args.scratch)?;
     let slicing = Mutex::new(());
-    let cloud = cloud::Cloud::new(args.data_dir.clone())?;
+    let cloud = if args.legacy_gateway {
+        Backend::Legacy(legacy_cloud::Cloud::new(args.data_dir.clone())?)
+    } else {
+        // The plugin keeps its session under XDG_DATA_HOME: point it at our own data dir so the
+        // desktop app's session is never shared. Plugins are discovered first (read only).
+        let preexisting = bambu::discover();
+        let xdg = args.data_dir.join("xdg");
+        std::fs::create_dir_all(&xdg)?;
+        // SAFETY: still single-threaded here.
+        unsafe {
+            std::env::set_var("XDG_DATA_HOME", &xdg);
+            cloud::configure_tls_env();
+        }
+        Backend::Plugin(bambu::Gateway::new(bambu::Config {
+            scratch: args.scratch.clone(),
+            allow_studio_session: args.allow_studio_session,
+            allow_plugin_download: args.allow_plugin_download,
+            preexisting,
+        }))
+    };
     let server = Server::http(format!("{}:{}", args.bind, args.port)).map_err(|e| anyhow::anyhow!("{e}"))?;
     println!("http://{}:{}/", args.bind, args.port);
     for mut req in server.incoming_requests() {

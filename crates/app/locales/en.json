@@ -2552,5 +2552,8 @@
   "Увійдіть в акаунт Bambu: на пошту прийде код. Токен лишається на сервері, у браузер не потрапляє.": "Sign in to your Bambu account: a code arrives by e-mail. The token stays on the server and never reaches the browser.",
   "У цьому акаунті немає принтерів.": "This account has no printers.",
   "Філаменти → слоти": "Filaments → slots",
-  "Читаю AMS…": "Reading the AMS…"
+  "Читаю AMS…": "Reading the AMS…",
+  "El servidor no encuentra el plugin de red de Bambu Lab: instálalo en el servidor o actívalo con --allow-plugin-download.": "The server cannot find the Bambu Lab network plugin: install it on the server or enable --allow-plugin-download.",
+  "El plugin de Bambu no se pudo cargar en el servidor:": "The Bambu plugin could not be loaded on the server:",
+  "Використати сесію Bambu Studio цього комп’ютера": "Use the Bambu Studio session of this computer"
 }
