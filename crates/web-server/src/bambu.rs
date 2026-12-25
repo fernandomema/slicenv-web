@@ -304,8 +304,9 @@ impl Worker {
         let live = self.live.as_mut().unwrap();
         let id = DeviceId::new(dev);
         live.client.subscribe(&id)?;
-        live.client.request_status(&id)?;
-        let deadline = Instant::now() + Duration::from_secs(12);
+        // Como el escritorio: si el pushall falla (p. ej. -2), tras suscribirse el plugin ya empuja la telemetría completa.
+        live.client.request_status(&id).ok();
+        let deadline = Instant::now() + Duration::from_secs(20);
         while Instant::now() < deadline {
             if let Ok(Event::Status { dev_id, patch, .. }) = live.events.recv_timeout(Duration::from_millis(250))
                 && dev_id.as_str() == dev
