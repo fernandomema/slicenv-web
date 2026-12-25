@@ -14,8 +14,9 @@ use std::{
         mpsc,
     },
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
+use web_time::Instant;
 
 use cloud::{Control, DeviceId, PrinterStatus};
 use futures::channel::mpsc as async_mpsc;

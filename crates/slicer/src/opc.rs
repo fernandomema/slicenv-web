@@ -545,8 +545,8 @@ pub fn import_catalog(
         files += write_json_tree(&decode(&data, vendor)?, &stage)?;
         imported.push(*vendor);
     }
-    let fetched_at = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let fetched_at = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
         .map(|d| d.as_secs().to_string())
         .unwrap_or_default();
     std::fs::write(

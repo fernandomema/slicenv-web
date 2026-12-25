@@ -17,8 +17,9 @@ pub use lan::{LanCmd, error_text as lan_error_text};
 use std::{
     rc::Rc,
     sync::{Arc, mpsc},
-    time::{Duration, Instant},
+    time::Duration,
 };
+use web_time::Instant;
 
 use cloud::{Client, Control, DeviceId, Event, ModuleVersion, Options, PrinterStatus, SpeedLevel};
 use futures::{StreamExt as _, channel::mpsc as async_mpsc};

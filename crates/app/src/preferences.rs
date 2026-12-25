@@ -105,7 +105,11 @@ impl Preferences {
         paths::config_dir().join("preferences.json")
     }
     fn load_from(path: &Path) -> anyhow::Result<Self> {
-        let bytes = match std::fs::read(path) {
+        #[cfg(target_arch = "wasm32")]
+        let read = paths::vfs::read(path);
+        #[cfg(not(target_arch = "wasm32"))]
+        let read = std::fs::read(path);
+        let bytes = match read {
             Ok(v) => v,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
             Err(e) => return Err(e.into()),
@@ -136,11 +140,21 @@ impl Preferences {
         let parent = path
             .parent()
             .ok_or_else(|| anyhow::anyhow!("invalid preferences path"))?;
+        #[cfg(target_arch = "wasm32")]
+        {
+            paths::vfs::write(path, serde_json::to_vec_pretty(self)?)?;
+            return Ok(());
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         std::fs::create_dir_all(parent)?;
+        #[cfg(not(target_arch = "wasm32"))]
         let mut temp = tempfile::NamedTempFile::new_in(parent)?;
-        serde_json::to_writer_pretty(&mut temp, self)?;
-        temp.persist(path)?;
-        Ok(())
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            serde_json::to_writer_pretty(&mut temp, self)?;
+            temp.persist(path)?;
+            Ok(())
+        }
     }
     pub fn save(&self) -> anyhow::Result<()> {
         self.save_to(&Self::path())

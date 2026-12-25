@@ -15,8 +15,9 @@ use std::{
     io::{Read as _, Write as _},
     path::{Component, Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, SystemTime},
 };
+use web_time::Instant;
 
 use anyhow::{Context as _, Result, bail, ensure};
 use cloud::http::{Request, Transport as _};

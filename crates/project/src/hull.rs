@@ -387,7 +387,7 @@ mod tests {
                 DVec3::new(phi.sin() * theta.cos(), phi.sin() * theta.sin(), phi.cos()) * 25.0,
             );
         }
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         let tris = convex_hull(&points);
         eprintln!("hull {} tris in {:?}", tris.len(), started.elapsed());
         assert!(tris.len() > 1000);

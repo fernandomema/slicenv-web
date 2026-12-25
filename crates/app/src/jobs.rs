@@ -6,10 +6,10 @@
 //! - [`JobTarget`] — знімок ревізій документа, узятий ДО першого `await`; перед
 //!   застосуванням результату [`JobTarget::is_current`] — єдина перевірка застарілості.
 //! - Рядок стану читає [`Jobs::status`], тож усі задачі показуються однаково.
+use web_time::Instant;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
-    time::Instant,
 };
 
 use gpui::{AppContext as _, Context, SharedString};

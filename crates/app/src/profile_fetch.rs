@@ -245,8 +245,8 @@ pub(crate) fn fetch(
 
 /// Секунди Unix — без залежності від chrono; поле лише інформаційне.
 fn chrono_now() -> String {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
         .map(|d| d.as_secs().to_string())
         .unwrap_or_default()
 }

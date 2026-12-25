@@ -124,8 +124,16 @@ fn stem(path: &Path) -> String {
 }
 
 pub fn read_stl(path: &Path) -> Result<IndexedMesh> {
-    let file = std::fs::File::open(path).with_context(|| format!("{}", path.display()))?;
-    read_stl_from(&mut std::io::BufReader::new(file)).with_context(|| format!("{}", path.display()))
+    #[cfg(target_arch = "wasm32")]
+    {
+        let bytes = paths::vfs::read(path).with_context(|| format!("{}", path.display()))?;
+        return read_stl_from(&mut std::io::Cursor::new(bytes)).with_context(|| format!("{}", path.display()));
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let file = std::fs::File::open(path).with_context(|| format!("{}", path.display()))?;
+        read_stl_from(&mut std::io::BufReader::new(file)).with_context(|| format!("{}", path.display()))
+    }
 }
 
 /// STL (бінарний чи ASCII) з будь-якого `Read + Seek`, напр. з памʼяті.
@@ -198,7 +206,7 @@ pub fn read_mesh_file(path: &Path) -> Result<IndexedMesh> {
     match extension(path).as_str() {
         "stl" => read_stl(path),
         "obj" => parse_obj(
-            &std::fs::read_to_string(path).with_context(|| format!("{}", path.display()))?,
+            &paths::fs_read_to_string(path).with_context(|| format!("{}", path.display()))?,
         ),
         _ => bail!("потрібен STL або OBJ"),
     }

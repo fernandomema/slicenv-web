@@ -10,7 +10,7 @@ use gpui::{
     PathBuilder, Pixels, Point, SharedString, TextAlign, TextRun, Window, canvas, div, point,
     prelude::*, px,
 };
-use std::time::Instant;
+use web_time::Instant;
 
 const SIZE: f32 = 132.;
 const CENTER: Vec2 = Vec2::new(66., 60.);

@@ -24,3 +24,6 @@ connect.py
 crates/web/www/pkg
 /target-web
 crates/app/www/pkg
+crates/app/www/assets
+crates/app/www/*.3mf
+crates/app/www/*.stl

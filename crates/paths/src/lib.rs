@@ -1,6 +1,14 @@
 //! Product-owned environment compatibility and one-time XDG directory migration.
 pub mod vfs;
 
+/// `std::fs::read_to_string` natively, the in-memory file system in the browser.
+pub fn fs_read_to_string(path: impl AsRef<Path>) -> io::Result<String> {
+    #[cfg(target_arch = "wasm32")]
+    return vfs::read_to_string(path);
+    #[cfg(not(target_arch = "wasm32"))]
+    fs::read_to_string(path)
+}
+
 use std::{
     ffi::OsString,
     fs, io,

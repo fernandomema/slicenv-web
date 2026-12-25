@@ -204,6 +204,7 @@ dependencies = [
  "gpui-pre",
  "gpui-pre-platform",
  "image",
+ "js-sys",
  "lan",
  "mcp",
  "moonraker",
@@ -220,8 +221,10 @@ dependencies = [
  "sys-locale",
  "tempfile",
  "viewer",
+ "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+ "web-time",
  "winresource",
  "zip",
 ]
@@ -4907,6 +4910,7 @@ version = "0.1.8"
 dependencies = [
  "libc",
  "tempfile",
+ "web-time",
 ]
 
 [[package]]
@@ -5220,11 +5224,13 @@ dependencies = [
  "anyhow",
  "earcutr",
  "glam",
+ "paths",
  "quick-xml 0.42.0",
  "serde",
  "serde_json",
  "stl_io",
  "tempfile",
+ "web-time",
  "zip",
 ]
 
@@ -6528,6 +6534,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "web-time",
  "zip",
 ]
 

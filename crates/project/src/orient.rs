@@ -368,7 +368,7 @@ mod tests {
             }
         }
         let mesh = rotated(mesh, DQuat::from_rotation_x(0.8));
-        let start = std::time::Instant::now();
+        let start = web_time::Instant::now();
         let rotation = best_rotation(&mesh, &OrientParams::default());
         eprintln!("{} triangles: {:?}", mesh.triangles.len(), start.elapsed());
         assert!(rotation.angle_between(DQuat::IDENTITY) > 0.1);
@@ -382,7 +382,7 @@ mod tests {
             instances: vec![crate::Instance::default()],
             ..Default::default()
         });
-        let start = std::time::Instant::now();
+        let start = web_time::Instant::now();
         let key = InstanceRef {
             object: 1,
             instance: 0,

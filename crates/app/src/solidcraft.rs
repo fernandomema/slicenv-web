@@ -8,8 +8,9 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::Mutex,
-    time::{Duration, Instant},
+    time::Duration,
 };
+use web_time::Instant;
 
 pub const WEBSITE: &str = "https://solidcraft.io/";
 pub const FLATPAK_ID: &str = "io.tangencylabs.solidcraft";

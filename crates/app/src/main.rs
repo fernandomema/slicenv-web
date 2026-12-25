@@ -190,13 +190,31 @@ fn main() {
     }
     let (cloud, cloud_shutdown) = device::spawn_cloud();
     wasm_bindgen_futures::spawn_local(async move {
+        let open_file = web_open_from_url().await;
         match Renderer::new_async().await {
-            Ok(renderer) => run_app(renderer, None, None, cloud, cloud_shutdown),
+            Ok(renderer) => run_app(renderer, None, open_file, cloud, cloud_shutdown),
             Err(err) => web_sys::console::error_1(
                 &format!("3D renderer failed (WebGPU required): {err:#}").into(),
             ),
         }
     });
+}
+
+/// `?open=<url>`: fetches a model into the in-memory file system and opens it at start
+/// (links, and the only way to drive the app in automated browser tests).
+#[cfg(target_arch = "wasm32")]
+async fn web_open_from_url() -> Option<PathBuf> {
+    use wasm_bindgen::JsCast as _;
+    let window = web_sys::window()?;
+    let search = window.location().search().ok()?;
+    let url = search.trim_start_matches('?').split('&').find_map(|kv| kv.strip_prefix("open="))?.to_owned();
+    let response = wasm_bindgen_futures::JsFuture::from(window.fetch_with_str(&url)).await.ok()?;
+    let response: web_sys::Response = response.dyn_into().ok()?;
+    let buffer = wasm_bindgen_futures::JsFuture::from(response.array_buffer().ok()?).await.ok()?;
+    let name = url.rsplit('/').next().unwrap_or("model");
+    let path = PathBuf::from("/upload").join(name);
+    paths::vfs::put(&path, js_sys::Uint8Array::new(&buffer).to_vec());
+    Some(path)
 }
 
 fn run_app(

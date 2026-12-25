@@ -175,6 +175,9 @@ impl Project {
     }
 
     pub fn load_3mf(path: impl AsRef<Path>) -> Result<Self> {
+        #[cfg(target_arch = "wasm32")]
+        return Self::load_3mf_bytes(&paths::vfs::read(path.as_ref())?);
+        #[cfg(not(target_arch = "wasm32"))]
         Self::load_3mf_reader(BufReader::new(File::open(path.as_ref())?))
     }
 
