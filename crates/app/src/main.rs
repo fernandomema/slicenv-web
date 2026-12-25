@@ -2,6 +2,7 @@
 // пишуть у stdout лише коли він перенаправлений (CI, `slicenv --version | more`).
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod support_fins;
+mod web_download;
 mod assembly;
 mod boolean_cache;
 mod assets;

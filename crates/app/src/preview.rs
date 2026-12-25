@@ -606,9 +606,9 @@ impl Workspace {
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        let target = cx.prompt_for_new_path(&dir, Some(&name));
+        let target = crate::web_download::prompt_new_path(cx, &dir, &name);
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(target))) = target.await else {
+            let Some(target) = target.await else {
                 return;
             };
             let plain = target.extension().is_some_and(|e| e == "gcode")
@@ -619,6 +619,9 @@ impl Workspace {
                 source
             };
             let result = paths::fs::copy(&from, &target);
+            if result.is_ok() {
+                crate::web_download::offer(&target);
+            }
             this.update(cx, |this, cx| {
                 use crate::widgets::ToastKind;
                 match result {

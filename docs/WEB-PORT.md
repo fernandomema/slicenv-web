@@ -1,54 +1,62 @@
 # Web port (WebAssembly / WebGPU), experimental
 
-Status on 2026-12-25. Fork of [arximus88/slicenv](https://github.com/arximus88/slicenv) by Borys Kharchenko (AGPL-3.0-or-later). Branch `web`.
+The full Slicenv UI (gpui + gpui-component) runs in the browser on a canvas via `gpui-pre-web`
+and wgpu/WebGPU. Slicing is done by a **server** that runs the real OrcaSlicer / Bambu Studio CLI;
+the browser cannot spawn processes.
 
-## What works (verified)
+## What works (verified in Chrome with WebGPU)
 
-`crates/web` + `crates/web/www/index.html`: pick a `.stl` or `.3mf`, see it in 3D, orbit (drag), pan (right drag / shift), zoom (wheel). It reuses the real `viewer::Renderer` (wgpu, WebGPU backend), so the same shaders and camera as the desktop app. Verified in Chrome with a generated STL cylinder (192 triangles) and `crates/project/tests/fixtures/cat_frame_all.3mf` (1772 triangles). Release wasm: 4.0 MB (1.36 MB gzip).
+- Main window, Library/Prepare/Preview screens, Lucide icons (fetched from `/assets/icons`).
+- Open a 3MF/STL (`?open=<url>`, or the file picker through `rfd`), object list, 3D viewport.
+- Engine + profiles: the page asks the server for `/api/engine`, `/api/defaults`,
+  `/profiles.tar.gz` and installs a virtual engine and the profile tree in the in-memory FS.
+  Printer, filament and process presets and the settings editor work.
+- Slice (Ctrl+R): the client flattens the presets and rewrites the 3MF exactly like native,
+  zips the job and POSTs it to `/api/slice` (`crates/slicer/src/remote.rs`, contract in its header).
+  Verified with Bambu Studio 2.9.2 (Flatpak): cylinder on a Bambu Lab A1, 150 layers, 44,742 segments.
+  Engine errors come back as text (e.g. code -52 "objects over the boundary of the heated bed").
+- Layer / G-code preview with the stats table, as on desktop.
+- Export `.gcode.3mf` / `.gcode` and "Save project" are offered as browser downloads
+  (`crates/app/src/web_download.rs`; the file is first written to `/download/<name>` in the VFS).
 
-How a frame works: wgpu renders offscreen, `submit_frame`/`poll_frame` (already non-blocking in the desktop app) read it back asynchronously, and the BGRA pixels are copied into a 2D canvas. Not the fastest path (a readback per frame; a direct canvas surface would avoid it) but it needed no renderer changes.
+## Not working / missing
 
-## Compiles to wasm32-unknown-unknown (cargo check, rustc 1.100.0)
+- Persistence: the VFS is in memory (preferences, user presets, projects vanish on reload,
+  the setup wizard shows again; Esc skips it). Next: OPFS or IndexedDB behind `paths::vfs`.
+- Slicing blocks the UI thread (synchronous XHR from the job closure). Next: Web Worker + fetch.
+- `geometry` (manifold C++): boolean operations return "not available in the browser build"
+  (plate/object preview of cuts, split by plane).
+- LAN printers (MQTT/FTPS/camera/discovery), MCP server, file watchers, library folder picker:
+  stubs. Cloud login is off in the web build (`paths::offline`).
+- Only the BBL vendor profiles are served by default (`--vendors BBL,...` to add more).
+- The slicing server is unauthenticated and runs an engine on uploaded files: localhost only.
+- Wasm is 43 MB unoptimised (no wasm-opt/strip yet); needs WebGPU (the viewer uses vertex-stage
+  storage buffers, no WebGL2 fallback).
+- Not tried: the community WASM engine (JoshTheDerf/orcaslicer-wasm), so no server-less slicing.
+- Tests of slicer/project were not recompiled after the `std::fs` -> `paths::fs` rename.
 
-| crate | wasm32 | notes |
-|---|---|---|
-| paths, gcode, project, settings, slicer, cloud, moonraker | yes | compile, but fs/process code fails at runtime (no OS). Slicer's process launching can never work in a browser |
-| viewer | yes | needed: wgpu `webgpu` + `fragile-send-sync-non-atomic-wasm` (wgpu types are `!Send`, `Renderer` sits in a `static Mutex`), `web_time::Instant` (std `Instant::now()` panics), async constructor |
-| gpui-pre 0.3.10 + gpui-pre-web 0.3.10 + vendored gpui-component | yes (`default-features = false` on gpui-pre-web) | probe crate, empty lib. Default feature `multithreaded` pulls `wasm_thread`, which needs nightly (`E0554 #![feature]`) |
-| lan | no | `getrandom 0.2` needs the `js` feature; `mio` has no wasm support (tokio net) |
-| mcp | no | tokio `net`/`rt-multi-thread` via mio, axum |
-| geometry | no | `manifold-csg-sys` builds C++ (needs a wasm C++ toolchain) |
-| app | no | first error `mio` (from mcp/lan/notify); behind it: std::fs, std::process, notify, ring, a C shim for the Bambu plugin |
+## How the port is organised
 
-## Blockers, with evidence
+- `paths::fs` is `std::fs` natively and `paths::vfs` (in-memory FS) on wasm; `PathExt`
+  (`vexists/vis_file/vis_dir`) replaces `Path::exists/is_file/is_dir`; `paths::tempdir`, `paths::pid`,
+  `paths::set_var/var_os` (env table), `web_time` instead of `std::time`.
+- wasm-only code paths are `cfg(target_arch = "wasm32")`; `lan`, `geometry`, `mcp_web`, watchers have
+  wasm stubs with the same API. Native build is unchanged and still passes `cargo check -p app`.
+- `slicer::cli::slice_with_engine_cancellable` is split into prepare and `execute`; on wasm the second
+  half is `remote::run_remote`, on the server `remote::serve_job` calls `execute`.
+- `crates/web-server`: `slicenv-web-server`, a `tiny_http` server (static files + API).
+- `crates/web`: the earlier viewer-only demo.
 
-1. **Viewer shader rejected by WebGPU (fixed).** Tint: `'fwidth' must only be called from uniform control flow` in `fs_toolpath`. Native Vulkan accepted it. Fixed by hoisting `fwidth` above the branches. Without this the render pipeline was invalid and every frame came back all zeros, with no console message (wgpu errors only surface via `Device::on_uncaptured_error`, now logged in `crates/web`). `photo/photo.wgsl` also uses `fwidth`/`dpdx` and was not tried (Photo mode is not wired in the web crate).
-2. **No WebGL2 fallback.** The toolpath is read from a vertex-stage storage buffer (`DownlevelFlags::VERTEX_STORAGE`), which WebGL2 lacks. WebGPU only (Chrome/Edge, recent Firefox/Safari).
-3. **Full app UI.** gpui + gpui_web + gpui-component compile, but `crates/app` (about 80k lines) depends directly on std::fs, std::process, notify, the cloud/lan/mcp crates, and a native Bambu plugin shim. Making it build means putting those behind `cfg(not(wasm32))` or traits throughout, and running gpui as one canvas window. Not attempted past the evidence above: that is weeks of work, not an afternoon.
-4. **Slicing.** `slicer` launches OrcaSlicer/Bambu Studio as processes. See Engine below.
-5. **G-code preview** not wired: `gcode` compiles and `ToolpathGpuExt` is in `viewer`, but the web page only shows models.
-
-## Engine abstraction (slicing)
-
-`crates/slicer/src/backend.rs`: `SliceBackend` trait (async) with the job format of the cubbyslicer ENGINE-CONTRACT (`cs_slice(job_json, blob)`), and two stubs that return an error:
-
-- `RemoteHttp`: `POST /slice` to a slicing server; schema only, no server.
-- `WasmOrca`: [JoshTheDerf/orcaslicer-wasm](https://github.com/JoshTheDerf/orcaslicer-wasm) v0.2.0. Evaluated, not downloaded or connected. Release assets and published sha256: `slicer.wasm` 8,599,860 B `86f8221a...dfa8d`, `profiles.tar.gz` 19,345,219 B `fd55e762...b97c`, `slicer.js`, `slicer.data`. Repo license shows as NOASSERTION (check it is compatible before shipping it, it is an Orca/AGPL derivative). Connecting it needs: a Web Worker hosting the emscripten module, a fully resolved flat config (printer + filament + process; the desktop app's preset resolver in `crates/slicer/src/presets.rs` is the natural source but reads the filesystem), mesh blob packing, and `Module.csProgress`. It is single-threaded by default and needs about 1-4 GB of wasm memory for real models.
-
-## Build and serve
+## Build and run
 
 ```sh
-rustup target add wasm32-unknown-unknown
-cargo install wasm-bindgen-cli --version 0.2.129 --locked   # must match Cargo.lock
-./build-web.sh                                              # -> crates/web/www/pkg
-cd crates/web/www && python3 -m http.server 18765          # open http://localhost:18765/
+# once: rustup target add wasm32-unknown-unknown; cargo install wasm-bindgen-cli --version 0.2.129
+./build-web-app.sh        # -> crates/app/www/pkg (+ Lucide icons into www/assets), CARGO_TARGET_DIR=target-web
+cargo build -p web-server  # CARGO_TARGET_DIR=$PWD/target-web
+target-web/debug/slicenv-web-server --www crates/app/www \
+  --engine tools/web-server/flatpak-bambu.sh --kind bambu \
+  --profiles /var/lib/flatpak/app/com.bambulab.BambuStudio/current/active/files/share/BambuStudio/profiles
+# open http://127.0.0.1:18770/?open=model.stl   (put model.stl in crates/app/www)
 ```
-
-No COOP/COEP headers are needed: the current build is single-threaded and uses no SharedArrayBuffer. They will be needed if the multi-threaded gpui_web or a multi-threaded Orca engine is used (`Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`). It is not published anywhere (no GitHub Pages).
-
-## Next steps
-
-1. Render straight to the canvas through a wgpu surface (drop readback and the pixel copy).
-2. Bed model/decals and plate switching; G-code preview via `gcode` + `ToolpathGpuExt`.
-3. Preset resolution from in-memory profiles (decouple `slicer::presets` from the filesystem), then wire `WasmOrca` or a real server for `RemoteHttp`.
-4. Decide on the UI: a light web page over the wasm viewer (cheap) versus porting `crates/app` (expensive).
+`--engine` can be any Bambu Studio/OrcaSlicer binary (`--kind orca`); `--profiles` is its `resources/profiles`.
+No COOP/COEP headers are needed (single-threaded wasm).

@@ -551,9 +551,9 @@ impl Workspace {
             }
             Some(crate::save_flow::SaveAction::Dialog { dir, name }) => (dir, name),
         };
-        let target = cx.prompt_for_new_path(&dir, Some(&name));
+        let target = crate::web_download::prompt_new_path(cx, &dir, &name);
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(target))) = target.await else {
+            let Some(target) = target.await else {
                 return;
             };
             let target = crate::save_flow::normalize_target(target);
@@ -578,6 +578,7 @@ impl Workspace {
         project.config = self.effective_project_config();
         match project.save_3mf(&target) {
             Ok(()) => {
+                crate::web_download::offer(&target);
                 self.model_name = target
                     .file_name()
                     .unwrap_or_default()

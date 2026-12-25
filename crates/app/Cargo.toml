@@ -57,7 +57,7 @@ gpui_platform.workspace = true
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.10", default-features = false }
 rfd = "0.17.2"
 wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3", features = ["console", "Window", "Document", "HtmlCanvasElement", "Location", "Response"] }
+web-sys = { version = "0.3", features = ["console", "Window", "Document", "HtmlCanvasElement", "Location", "Response", "Blob", "Url", "HtmlAnchorElement"] }
 js-sys = "0.3"
 tar = { version = "0.4", default-features = false }
 flate2 = "1"
