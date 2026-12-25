@@ -236,6 +236,8 @@ pub struct Workspace {
     /// Сітки частин, завантажені в GPU, за ідентичністю `Arc` меша. Клон `Arc` тримає
     /// адресу зайнятою, тож ключ не може перейти до іншого меша.
     pub gpu_meshes: std::collections::HashMap<u64, (std::sync::Arc<project::IndexedMesh>, glam::DVec3)>,
+    /// Painted volumes split per paint state, by the source mesh pointer (`paint_split`); rebuilt when the mesh changes.
+    pub(crate) paint_meshes: std::collections::HashMap<usize, std::sync::Arc<Vec<(u32, std::sync::Arc<project::IndexedMesh>)>>>,
     /// Локальні рамки частин для Scale-гізмо (ключ — меш і трансформація частини).
     pub local_box_cache: std::cell::RefCell<std::collections::HashMap<u64, (glam::DVec3, glam::DVec3)>>,
     pub geometry_error: Option<SharedString>,
@@ -546,6 +548,7 @@ impl Workspace {
             boolean: Default::default(),
             window_handle: window.window_handle(),
             gpu_meshes: Default::default(),
+            paint_meshes: Default::default(),
             local_box_cache: Default::default(),
             geometry_error: None,
             cut_enabled: false,
@@ -995,7 +998,19 @@ impl Workspace {
         self.project_machine = project.as_ref().map(|p| p.machine.clone()).filter(|m| !m.is_empty());
         self.project_filament = project.as_ref().map(|p| p.filament.clone()).filter(|f| !f.is_empty());
         if let Some(project) = project {
-            let machine = self.selection.machine.clone();
+            // Browser: there is no physical printer chosen by the person, so a Bambu project slices for the
+            // printer, process and filaments it was saved with (when this engine has them); otherwise a
+            // project for a P2S would be sliced as an A1 with the default 0.08 mm profile.
+            let has_machine = |ws: &Self| {
+                ws.presets
+                    .as_ref()
+                    .is_some_and(|s| s.compatible(slicer::Kind::Machine, "").iter().any(|p| p.name == project.machine))
+            };
+            let machine = if cfg!(target_arch = "wasm32") && has_machine(self) {
+                project.machine.clone()
+            } else {
+                self.selection.machine.clone()
+            };
             self.set_selection(
                 Selection {
                     machine,

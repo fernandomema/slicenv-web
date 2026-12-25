@@ -77,7 +77,11 @@
 </script>
 <script type="module">
   Error.stackTraceLimit = 60;
-  import init from "./pkg/slicenv.js";
+  // The server stamps the build into this meta tag; a new build changes the URLs, so a stale cached
+  // slicenv.js can never meet a newer .wasm (LinkError "requires a callable").
+  const v = document.querySelector('meta[name="slicenv-build"]')?.content;
   if (!navigator.gpu) document.body.textContent = "WebGPU is required (Chrome/Edge).";
-  else init().catch((e) => { document.body.textContent = "error: " + e; console.error(e); });
+  else import("./pkg/slicenv.js" + (v ? "?v=" + v : ""))
+    .then((m) => m.default(v ? { module_or_path: "./pkg/slicenv_bg.wasm?v=" + v } : undefined))
+    .catch((e) => { document.body.textContent = "error: " + e; console.error(e); });
 </script>

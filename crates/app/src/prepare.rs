@@ -243,6 +243,24 @@ impl Workspace {
         // Об’єкти з відніманням: замість деталей — порахований результат з матрицею інстансу.
         let mut boolean_shown = std::collections::HashSet::new();
         let mut items = Vec::new();
+        // Колір кожного елемента за екструдером його частини (лише в багатоколірному проєкті).
+        let slots = self.project_slot_rgb();
+        let mut colours: Vec<Option<[f32; 3]>> = Vec::new();
+        // Розфарбовані грані (paint_color): окрема сітка на кожен стан, кожна зі своїм кольором філаменту.
+        let mut painted_live = std::collections::HashSet::new();
+        if slots.is_some() {
+            for volume in project.objects.iter().flat_map(|o| &o.volumes) {
+                if volume.kind == project::VolumeKind::Part && project::paint::has_paint(&volume.mesh) {
+                    let source = std::sync::Arc::as_ptr(&volume.mesh) as usize;
+                    painted_live.insert(source);
+                    self.paint_meshes.entry(source).or_insert_with(|| {
+                        let parts = project::paint::split_by_state(&volume.mesh).unwrap_or_default();
+                        std::sync::Arc::new(parts.into_iter().map(|(state, mesh)| (state, std::sync::Arc::new(mesh))).collect())
+                    });
+                }
+            }
+        }
+        self.paint_meshes.retain(|source, _| painted_live.contains(source));
         let mut used = std::collections::HashSet::new();
         let mut uploads = Vec::new();
         let mut uploads_origin_pending: Vec<usize> = Vec::new();
@@ -260,6 +278,7 @@ impl Workspace {
                 if let Some(entry) = solid {
                     let matrix = entry.placement(placement.transform, self.scene_offset(number).as_dvec3());
                     items.push((entry.gpu_key(), matrix.as_mat4()));
+                    colours.push(slots.as_ref().and_then(|s| crate::filament_color::extruder_rgb(s, object, None)));
                     used.insert(entry.gpu_key());
                     // Запис лише тримає `item_parts` вирівняним з `items` (`uploads_origin_pending`).
                     item_parts.push((entry.gpu_key(), project::DAffine3::IDENTITY, glam::DMat4::IDENTITY));
@@ -271,25 +290,44 @@ impl Workspace {
                     if volume.kind != project::VolumeKind::Part {
                         continue;
                     }
-                    let key = std::sync::Arc::as_ptr(&volume.mesh) as usize as u64;
-                    let origin = match self.gpu_meshes.get(&key) {
-                        Some((_, origin)) => *origin,
-                        None => {
-                            if used.insert(key) {
-                                uploads.push((key, volume.mesh.clone()));
-                            }
-                            // Центр знадобиться для матриці: рахуємо разом із завантаженням.
-                            uploads_origin_pending.push(items.len());
-                            glam::DVec3::ZERO
-                        }
+                    // Розфарбована частина — кілька сіток (за станом); решта — сама частина.
+                    let source = std::sync::Arc::as_ptr(&volume.mesh) as usize;
+                    let base = slots.as_ref().and_then(|s| crate::filament_color::extruder_rgb(s, object, Some(volume)));
+                    let pieces: Vec<(std::sync::Arc<project::IndexedMesh>, Option<[f32; 3]>)> = match self.paint_meshes.get(&source) {
+                        Some(parts) => parts
+                            .iter()
+                            .map(|(state, mesh)| {
+                                let colour = match state {
+                                    0 => base,
+                                    n => slots.as_ref().and_then(|s| s.get(*n as usize - 1).copied()).or(base),
+                                };
+                                (mesh.clone(), colour)
+                            })
+                            .collect(),
+                        None => vec![(volume.mesh.clone(), base)],
                     };
-                    used.insert(key);
-                    // Матриця в f64 разом із центром сітки, у f32 — лише результат.
-                    let local = placement.transform
-                        * volume.transform
-                        * project::DAffine3::from_translation(origin);
-                    items.push((key, (offset * glam::DMat4::from(local)).as_mat4()));
-                    item_parts.push((key, placement.transform * volume.transform, offset));
+                    for (mesh, colour) in pieces {
+                        let key = std::sync::Arc::as_ptr(&mesh) as usize as u64;
+                        let origin = match self.gpu_meshes.get(&key) {
+                            Some((_, origin)) => *origin,
+                            None => {
+                                if used.insert(key) {
+                                    uploads.push((key, mesh.clone()));
+                                }
+                                // Центр знадобиться для матриці: рахуємо разом із завантаженням.
+                                uploads_origin_pending.push(items.len());
+                                glam::DVec3::ZERO
+                            }
+                        };
+                        used.insert(key);
+                        // Матриця в f64 разом із центром сітки, у f32 — лише результат.
+                        let local = placement.transform
+                            * volume.transform
+                            * project::DAffine3::from_translation(origin);
+                        items.push((key, (offset * glam::DMat4::from(local)).as_mat4()));
+                        colours.push(colour);
+                        item_parts.push((key, placement.transform * volume.transform, offset));
+                    }
                 }
             }
         }
@@ -320,7 +358,8 @@ impl Workspace {
         }
         self.gpu_meshes.retain(|key, _| used.contains(key));
         self.renderer.retain_volume_meshes(&used);
-        self.renderer.set_scene_items(&items);
+        let items: Vec<_> = items.into_iter().zip(colours).map(|((key, m), c)| (key, m, c)).collect();
+        self.renderer.set_scene_items_coloured(&items);
     }
 
     pub fn sync_plate_scene(&mut self) {
@@ -590,6 +629,24 @@ fn status_strip(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<AnyElemen
 
 /// Зразок кольору слота й профіль філаменту поруч (`filament_color`).
 fn filament_row(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
+    // Багатоколірний проєкт: усі його філаменти (колір — клік змінює; тип і профіль — підпис).
+    if let Some(hexes) = ws.project_slot_hexes() {
+        let z = zed();
+        return div()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .children((0..hexes.len()).map(|slot| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(crate::filament_color::swatch(ws, slot, cx))
+                    .child(div().flex_none().w(px(14.)).text_xs().text_color(z.text_muted).child((slot + 1).to_string()))
+                    .child(div().flex_1().min_w_0().truncate().text_sm().child(ws.project_slot_label(slot)))
+            }))
+            .into_any_element();
+    }
     div()
         .flex()
         .items_center()

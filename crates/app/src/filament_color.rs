@@ -133,7 +133,75 @@ pub(crate) fn carry_chosen(editor: &mut PresetEditor, chosen: Option<Value>) {
     let _ = editor.preset.set(KEY, value);
 }
 
+/// Екструдер частини (`extruder` частини, інакше об’єкта; нумерація з 1).
+pub(crate) fn extruder_of(object: &project::Object, volume: Option<&project::Volume>) -> usize {
+    let number = |config: &project::Config| config.get("extruder").and_then(|v| v.trim().parse::<usize>().ok()).filter(|n| *n > 0);
+    volume.and_then(|v| number(&v.config)).or_else(|| number(&object.config)).unwrap_or(1)
+}
+
+/// Колір частини за її екструдером.
+pub(crate) fn extruder_rgb(slots: &[[f32; 3]], object: &project::Object, volume: Option<&project::Volume>) -> Option<[f32; 3]> {
+    slots.get(extruder_of(object, volume) - 1).copied()
+}
+
+/// Зразок екструдера в дереві об’єктів: колір слота й номер; клік перемикає на наступний.
+pub(crate) fn extruder_chip(id: impl Into<gpui::ElementId>, hexes: &[String], number: usize) -> gpui::Stateful<gpui::Div> {
+    let z = zed();
+    let hex = hexes.get(number - 1).map_or("#808080", String::as_str);
+    let tip: SharedString = crate::tr_format!("Екструдер {number} — натисни, щоб перемкнути на наступний", number = number).into();
+    let light = hex_rgb(hex).is_some_and(|[r, g, b]| 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.55);
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(16.))
+        .rounded(px(3.))
+        .bg(hsla(hex))
+        .border_1()
+        .border_color(z.text.opacity(0.35))
+        .text_xs()
+        .text_color(if light { gpui::black() } else { gpui::white() })
+        .cursor_pointer()
+        .child(number.to_string())
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+}
+
+/// Список кольорів філаментів проєкту, якщо їх кілька (багатоколірний 3MF): `filament_colour`.
+fn project_slot_hexes(config: &serde_json::Map<String, Value>) -> Option<Vec<String>> {
+    let hexes: Vec<String> = config
+        .get(KEY)?
+        .as_array()?
+        .iter()
+        .map(|v| v.as_str().and_then(normalize_hex).unwrap_or_else(|| "#808080".to_owned()))
+        .collect();
+    (hexes.len() > 1).then_some(hexes)
+}
+
 impl Workspace {
+    /// Слоти філаментів проєкту, коли їх більше одного (інакше працює єдиний слот-редактор).
+    pub(crate) fn project_slot_hexes(&self) -> Option<Vec<String>> {
+        project_slot_hexes(&self.project.as_ref()?.config)
+    }
+
+    pub(crate) fn project_slot_rgb(&self) -> Option<Vec<[f32; 3]>> {
+        Some(self.project_slot_hexes()?.iter().map(|h| hex_rgb(h).unwrap_or([0.5; 3])).collect())
+    }
+
+    /// Тип і профіль слота проєкту для підпису в панелі (`filament_type`, `filament_settings_id`).
+    pub(crate) fn project_slot_label(&self, slot: usize) -> String {
+        let config = self.project.as_ref().map(|p| &p.config);
+        let at = |key: &str| config.and_then(|c| c.get(key)).and_then(|v| v.as_array()).and_then(|a| a.get(slot)).and_then(|v| v.as_str()).unwrap_or("").to_owned();
+        let (kind, name) = (at("filament_type"), at("filament_settings_id"));
+        match (kind.is_empty(), name.is_empty()) {
+            (false, false) => format!("{kind} · {name}"),
+            (false, true) => kind,
+            (true, false) => name,
+            _ => String::new(),
+        }
+    }
+
     fn slot_editor(&self, slot: usize) -> Option<&PresetEditor> {
         // Слот один; кілька слотів — кілька редакторів філаменту.
         (slot == 0).then_some(self.filament_editor.as_ref()).flatten()
@@ -141,6 +209,9 @@ impl Workspace {
 
     /// Чинний колір слота: вибраний людиною, з проєкту, інакше з профілю.
     pub(crate) fn filament_slot_hex(&self, slot: usize) -> Option<String> {
+        if let Some(hexes) = self.project_slot_hexes() {
+            return hexes.get(slot).cloned();
+        }
         self.slot_editor(slot)?.preset.effective_value(KEY).and_then(first_hex)
     }
 
@@ -150,17 +221,70 @@ impl Workspace {
 
     /// Колір самого профілю слота (без правок і значень проєкту).
     pub(crate) fn filament_profile_hex(&self, slot: usize) -> Option<String> {
+        if self.project_slot_hexes().is_some() {
+            return None;
+        }
         self.slot_editor(slot)?.preset.base().get(KEY).and_then(first_hex)
     }
 
     /// Колір слота відрізняється від профілю (вибраний людиною або з проєкту).
     pub(crate) fn filament_colour_changed(&self, slot: usize) -> bool {
+        if self.project_slot_hexes().is_some() {
+            return false;
+        }
         self.slot_editor(slot).is_some_and(|e| e.preset.is_dirty(KEY))
+    }
+
+    /// Наступний екструдер для об’єкта або його частини (по колу), з відкатом.
+    pub(crate) fn cycle_extruder(&mut self, object: project::ObjectId, volume: Option<usize>, cx: &mut Context<Self>) {
+        let Some(count) = self.project_slot_hexes().map(|h| h.len()) else { return };
+        let Some(project) = &self.project else { return };
+        let Ok(target) = project.object(object) else { return };
+        let vol = volume.and_then(|i| target.volumes.get(i));
+        let next = extruder_of(target, vol) % count + 1;
+        let mut config = vol.map_or(&target.config, |v| &v.config).clone();
+        config.insert("extruder".into(), next.to_string());
+        self.checkpoint("Екструдер");
+        let Some(project) = self.project.as_mut() else { return };
+        let _ = match volume {
+            Some(i) => project.set_volume_config(object, i, config),
+            None => project.set_object_config(object, config),
+        };
+        self.finish_checkpoint();
+        self.edited = true;
+        self.cancel_slice();
+        self.preview = None;
+        self.sync_scene_items();
+        cx.notify();
+    }
+
+    /// Колір слота багатоколірного проєкту: у конфіг проєкту (його й нарізає рушій) і в редактор.
+    fn set_project_slot_colours(&mut self, hexes: Vec<String>, cx: &mut Context<Self>) {
+        let value = Value::from(hexes);
+        if let Some(project) = self.project.as_mut() {
+            project.config.insert(KEY.into(), value.clone());
+        }
+        // Редактор філаменту теж несе цей масив (перекриває конфіг під час нарізки).
+        if let Some(editor) = self.filament_editor.as_mut() {
+            let _ = editor.preset.set(KEY, value);
+        }
+        self.edited = true;
+        self.sync_model_color();
+        self.sync_scene_items();
+        cx.notify();
     }
 
     /// Ставить колір слота; колір профілю — те саме, що «Колір профілю».
     pub(crate) fn set_filament_colour(&mut self, slot: usize, hex: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(hex) = normalize_hex(hex) else { return };
+        if let Some(mut hexes) = self.project_slot_hexes() {
+            if slot >= hexes.len() || hexes[slot] == hex {
+                return;
+            }
+            hexes[slot] = hex;
+            self.set_project_slot_colours(hexes, cx);
+            return;
+        }
         if slot != 0 || self.filament_slot_hex(slot).as_deref() == Some(hex.as_str()) {
             return;
         }
@@ -266,7 +390,7 @@ pub(crate) fn swatch(ws: &Workspace, slot: usize, cx: &mut Context<Workspace>) -
         .hover(|s| s.bg(z.element_hover))
         .toggled(open)
         .child(chip(hex.as_deref().unwrap_or("#00AE42"), 16.))
-        .child(canvas(move |b, _, _| anchor.set(b), |_, _, _, _| {}).absolute().inset_0())
+        .when(open, |d| d.child(canvas(move |b, _, _| anchor.set(b), |_, _, _, _| {}).absolute().inset_0()))
         .role(gpui::Role::Button)
         .aria_label(tip.clone())
         .when(!open, |d| d.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx)))

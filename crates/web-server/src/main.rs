@@ -340,14 +340,28 @@ fn respond(req: Request, code: u16, ctype: &str, body: Vec<u8>) {
     let _ = req.respond(secure(Response::from_data(body).with_status_code(code).with_header(header("Content-Type", ctype))));
 }
 
-fn static_file(www: &Path, url: &str) -> Option<(Vec<u8>, &'static str)> {
+/// Identifies the served build: size and modification time of the script and the wasm.
+fn build_stamp(www: &Path) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for name in ["pkg/slicenv.js", "pkg/slicenv_bg.wasm"] {
+        if let Ok(m) = std::fs::metadata(www.join(name)) {
+            (m.len(), m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_nanos())).hash(&mut h);
+        }
+    }
+    format!("{:016x}", h.finish())
+}
+
+/// File bytes, content type and a validator (size + mtime) for the ETag.
+fn static_file(www: &Path, url: &str) -> Option<(Vec<u8>, &'static str, String)> {
     let rel = url.split('?').next()?.trim_start_matches('/');
     let rel = if rel.is_empty() { "index.html" } else { rel };
     if rel.split('/').any(|c| c == ".." || c.is_empty()) {
         return None;
     }
     let path = www.join(rel);
-    Some((std::fs::read(&path).ok()?, content_type(&path)))
+    let stamp = std::fs::metadata(&path).ok().map(|m| format!("{:x}-{:x}", m.len(), m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos())))?;
+    Some((std::fs::read(&path).ok()?, content_type(&path), stamp))
 }
 
 fn main() -> Result<()> {
@@ -455,7 +469,10 @@ fn main() -> Result<()> {
                         respond(req, 422, "application/json", serde_json::to_vec(&json)?);
                     }
                 }
-                let _ = std::fs::remove_dir_all(&scratch);
+                // SLICENV_KEEP_JOBS=1 keeps the job directory (input 3mf, engine log) for debugging.
+                if std::env::var_os("SLICENV_KEEP_JOBS").is_none() {
+                    let _ = std::fs::remove_dir_all(&scratch);
+                }
             }
             (Method::Get | Method::Put, "/api/state") => {
                 if !authorized(&req, &args) {
@@ -472,13 +489,25 @@ fn main() -> Result<()> {
                 handle_cloud(&cloud, req, &url, args.max_upload);
             }
             (Method::Get, _) => match static_file(&args.www, &url) {
-                Some((bytes, ctype)) => {
-                    // Rebuilt wasm must show up on reload.
-                    let mut r = secure(Response::from_data(bytes).with_header(header("Content-Type", ctype)).with_header(header("Cache-Control", "no-cache")));
-                    if ctype.starts_with("text/html") {
-                        r = r.with_header(header("Content-Security-Policy", CSP));
+                Some((mut bytes, ctype, stamp)) => {
+                    let html = ctype.starts_with("text/html");
+                    let mut r = Response::from_data(Vec::new());
+                    if html {
+                        // The page names the build in a meta tag (see index.html), so every deployment gets new
+                        // script/wasm URLs; the HTML itself is never cached.
+                        let page = String::from_utf8_lossy(&bytes).replacen("<meta charset=\"utf-8\">", &format!("<meta charset=\"utf-8\"><meta name=\"slicenv-build\" content=\"{}\">", build_stamp(&args.www)), 1);
+                        bytes = page.into_bytes();
+                        r = Response::from_data(bytes).with_header(header("Cache-Control", "no-store")).with_header(header("Content-Security-Policy", CSP));
+                    } else {
+                        // Revalidated on every use; an unchanged file answers 304 with no body.
+                        let etag = format!("\"{stamp}\"");
+                        if req.headers().iter().any(|h| h.field.equiv("If-None-Match") && h.value.as_str() == etag) {
+                            let _ = req.respond(secure(Response::from_data(Vec::new()).with_status_code(304).with_header(header("ETag", &etag))));
+                            continue;
+                        }
+                        r = Response::from_data(bytes).with_header(header("Cache-Control", "no-cache")).with_header(header("ETag", &etag));
                     }
-                    let _ = req.respond(r);
+                    let _ = req.respond(secure(r.with_header(header("Content-Type", ctype))));
                 }
                 None => respond(req, 404, "text/plain", b"not found".to_vec()),
             },

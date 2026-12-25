@@ -1,5 +1,6 @@
 //! Редагований проєкт Bambu: локальні координати пластин, сітки й метадані.
 
+pub mod paint;
 mod add;
 mod arrange;
 pub use arrange::{ArrangeCapacity, ArrangeOptions, ArrangePreset, ArrangeReport};

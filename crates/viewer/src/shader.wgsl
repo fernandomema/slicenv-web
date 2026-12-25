@@ -43,6 +43,8 @@ struct MeshOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) @interpolate(perspective, centroid) world: vec3<f32>,
     @location(1) normal: vec3<f32>,
+    // Колір екземпляра (rgb) і прапорець «є колір» (a): `set_scene_items_coloured`.
+    @location(2) @interpolate(flat) tint: vec4<f32>,
 }
 
 @vertex
@@ -55,11 +57,14 @@ fn vs_mesh(
     @location(5) m3: vec4<f32>,
 ) -> MeshOut {
     // Матриця сітки: зсув пластини або живий поворот/масштаб під час перетягування.
-    let m = mat4x4<f32>(m0, m1, m2, m3);
+    // Нижній рядок матриці афінний (0,0,0,1): його w-компоненти несуть колір екземпляра (c + 1, тож
+    // 0 означає «без кольору»), а сама матриця збирається з фіксованим нижнім рядком.
+    let m = mat4x4<f32>(vec4<f32>(m0.xyz, 0.0), vec4<f32>(m1.xyz, 0.0), vec4<f32>(m2.xyz, 0.0), vec4<f32>(m3.xyz, 1.0));
     let world = (m * vec4<f32>(pos, 1.0)).xyz;
     var out: MeshOut;
     out.clip = globals.view_proj * vec4<f32>(world, 1.0);
     out.world = world;
+    out.tint = select(vec4<f32>(0.0), vec4<f32>(m0.w - 1.0, m1.w - 1.0, m2.w - 1.0, 1.0), m0.w > 0.5);
     // Кофакторна матриця = det·(M⁻¹)ᵀ: правильні нормалі при масштабі по осях, а знак
     // det для дзеркальних частин компенсує перевернутий обхід (front_facing у fs_mesh).
     let a = m0.xyz;
@@ -77,7 +82,7 @@ fn fs_mesh(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
         n = -n;
     }
     let to_eye = normalize(globals.eye.xyz - in.world);
-    var base = globals.model_color.rgb;
+    var base = select(globals.model_color.rgb, in.tint.rgb, in.tint.a > 0.5);
     // Як в Orca: частина над площиною — блакитна, під нею — пурпурна (лише в рамці вибраного).
     if globals.cut_lo.w > 0.5
         && all(in.world >= globals.cut_lo.xyz - vec3<f32>(0.02))

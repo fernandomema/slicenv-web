@@ -1152,6 +1152,7 @@ pub fn panel(
     };
 
     let mut rows: Vec<gpui::AnyElement> = Vec::new();
+    let slot_hexes = ws.project_slot_hexes();
     for (plate_index, plate) in ws.plates.iter().enumerate() {
         let active = plate_index == ws.active_plate;
         let members: Vec<(InstanceRef, String, bool)> = project
@@ -1335,6 +1336,17 @@ pub fn panel(
                     }),
                 )
                 .child(div().flex_1().min_w_0().truncate().child(name))
+                .children(slot_hexes.as_ref().zip(object).map(|(hexes, o)| {
+                    crate::filament_color::extruder_chip(
+                        SharedString::from(format!("extr-{}-{}", key.object, key.instance)),
+                        hexes,
+                        crate::filament_color::extruder_of(o, None),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.cycle_extruder(key.object, None, cx);
+                        cx.stop_propagation();
+                    }))
+                }))
                 .when(!printable, |d| {
                     d.child(ui::icon(IconName::EyeOff).text_color(z.warning))
                         .tooltip(|window, cx| Tooltip::new("Не друкується").build(window, cx))
@@ -1412,6 +1424,17 @@ pub fn panel(
                                     .truncate()
                                     .child(volume.name.clone()),
                             )
+                            .children(slot_hexes.as_ref().filter(|_| volume.kind == project::VolumeKind::Part).map(|hexes| {
+                                crate::filament_color::extruder_chip(
+                                    SharedString::from(format!("extr-{}-{}-{index}", key.object, key.instance)),
+                                    hexes,
+                                    crate::filament_color::extruder_of(object, Some(volume)),
+                                )
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.cycle_extruder(key.object, Some(index), cx);
+                                    cx.stop_propagation();
+                                }))
+                            }))
                             .child(
                                 div()
                                     .text_xs()
@@ -1732,9 +1755,20 @@ fn effective_project_config<'a>(
         ),
     >,
 ) -> serde_json::Map<String, serde_json::Value> {
+    // Багатоколірний проєкт: єдиний профіль-редактор не має затирати масиви всіх філаментів.
+    let original = config.clone();
+    let slots = original.get("filament_colour").and_then(|v| v.as_array()).map_or(0, Vec::len);
     for (preset, overrides) in editors {
         config.extend(preset.base().clone());
         config.extend(overrides);
+    }
+    if slots > 1 {
+        for (key, value) in &original {
+            let collapsed = config.get(key).and_then(|v| v.as_array()).is_some_and(|a| a.len() == 1);
+            if collapsed && value.as_array().is_some_and(|a| a.len() == slots) {
+                config.insert(key.clone(), value.clone());
+            }
+        }
     }
     config.insert(
         "printer_settings_id".into(),
@@ -1744,10 +1778,13 @@ fn effective_project_config<'a>(
         "print_settings_id".into(),
         serde_json::json!(selection.process),
     );
-    config.insert(
-        "filament_settings_id".into(),
-        serde_json::json!([selection.filament]),
-    );
+    if slots > 1 {
+        if let Some(ids) = original.get("filament_settings_id") {
+            config.insert("filament_settings_id".into(), ids.clone());
+        }
+    } else {
+        config.insert("filament_settings_id".into(), serde_json::json!([selection.filament]));
+    }
     config.insert(
         "curr_bed_type".into(),
         serde_json::json!(selection.bed_type),

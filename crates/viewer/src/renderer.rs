@@ -104,6 +104,13 @@ struct PendingFrame {
 const TRANSFORM_ATTRS: [wgpu::VertexAttribute; 4] =
     wgpu::vertex_attr_array![2 => Float32x4, 3 => Float32x4, 4 => Float32x4, 5 => Float32x4];
 
+/// Майже чорне трохи піднято (як `adjust_color_for_rendering` у Bambu Studio).
+fn lifted(rgb: [f32; 3]) -> [f32; 3] {
+    let luma = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+    let lift = (0.16 - luma).max(0.0);
+    [rgb[0] + lift, rgb[1] + lift, rgb[2] + lift]
+}
+
 /// Ключ сітки об’єкта, що зараз перетягується гізмо.
 pub const DRAG_MESH: u32 = u32::MAX;
 
@@ -741,17 +748,30 @@ impl Renderer {
     /// Що малювати: (сітка частини, повна світова матриця). Зміна лише матриць —
     /// перетягування, поворот, розкладання — переписує кілька кілобайт, без вершин.
     pub fn set_scene_items(&mut self, items: &[(u64, glam::Mat4)]) {
+        let items: Vec<_> = items.iter().map(|&(key, m)| (key, m, None)).collect();
+        self.set_scene_items_coloured(&items);
+    }
+
+    /// Як [`Self::set_scene_items`], але кожен екземпляр може мати свій колір (sRGB, 0..1) замість
+    /// спільного `set_model_color`: кольори екструдерів багатоколірного проєкту.
+    pub fn set_scene_items_coloured(&mut self, items: &[(u64, glam::Mat4, Option<[f32; 3]>)]) {
         self.mesh = None;
         if items.is_empty() {
             self.scene_items = None;
             return;
         }
-        let mut sorted: Vec<&(u64, glam::Mat4)> = items.iter().collect();
-        sorted.sort_by_key(|(key, _)| *key);
+        let mut sorted: Vec<&(u64, glam::Mat4, Option<[f32; 3]>)> = items.iter().collect();
+        sorted.sort_by_key(|(key, _, _)| *key);
         let mut groups: Vec<(u64, std::ops::Range<u32>)> = Vec::new();
         let mut matrices = Vec::with_capacity(sorted.len());
-        for (i, (key, transform)) in sorted.iter().enumerate() {
-            matrices.push(transform.to_cols_array());
+        for (i, (key, transform, colour)) in sorted.iter().enumerate() {
+            let mut cols = transform.to_cols_array();
+            if let Some(rgb) = colour {
+                let rgb = lifted(*rgb);
+                // Нижній рядок (0,0,0,1) афінної матриці не використовується шейдером: там колір + 1.
+                (cols[3], cols[7], cols[11]) = (rgb[0] + 1.0, rgb[1] + 1.0, rgb[2] + 1.0);
+            }
+            matrices.push(cols);
             let i = i as u32;
             match groups.last_mut() {
                 Some((last, range)) if last == key => range.end = i + 1,
@@ -961,9 +981,8 @@ impl Renderer {
     /// трохи піднято (як `adjust_color_for_rendering` у Bambu Studio): інакше освітлення нічого
     /// не дає і модель — плаский силует без граней.
     pub fn set_model_color(&mut self, rgb: [f32; 3]) {
-        let luma = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
-        let lift = (0.16 - luma).max(0.0);
-        self.model_color = [rgb[0] + lift, rgb[1] + lift, rgb[2] + lift, 1.0];
+        let [r, g, b] = lifted(rgb);
+        self.model_color = [r, g, b, 1.0];
     }
 
     /// Трикутники поверх сцени без перевірки глибини: гізмо, маркер сопла. Кольори лінійні.
