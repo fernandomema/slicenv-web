@@ -55,11 +55,28 @@ impl AssetSource for Assets {
             )))),
             _ => match crate::pattern_icons::asset(path) {
                 Some(bytes) => Ok(Some(Cow::Borrowed(bytes))),
-                None => gpui_kit_assets::AllAssets::new("").load(path),
+                None => all_assets().load(path),
             },
         }
     }
     fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
-        gpui_kit_assets::AllAssets::new("").list(path)
+        all_assets().list(path)
     }
+}
+
+/// Native: assets are embedded, a fresh value is free. Browser: icons are downloaded and cached
+/// inside the value, so it must be one shared instance, with an absolute endpoint (reqwest cannot
+/// resolve a relative URL).
+#[cfg(not(target_arch = "wasm32"))]
+fn all_assets() -> gpui_kit_assets::AllAssets {
+    gpui_kit_assets::AllAssets::new("")
+}
+
+#[cfg(target_arch = "wasm32")]
+fn all_assets() -> &'static gpui_kit_assets::AllAssets {
+    static ALL: std::sync::LazyLock<gpui_kit_assets::AllAssets> = std::sync::LazyLock::new(|| {
+        let origin = web_sys::window().and_then(|w| w.location().origin().ok()).unwrap_or_default();
+        gpui_kit_assets::AllAssets::new(origin)
+    });
+    &ALL
 }

@@ -68,7 +68,21 @@ use std::{
 
 /// New names win, including an explicitly empty value. Vendor variables pass through.
 pub fn env(name: &str) -> Option<OsString> {
-    env_with(name, |key| std::env::var_os(key))
+    env_with(name, var_os)
+}
+
+thread_local! {
+    static OVERRIDES: std::cell::RefCell<std::collections::HashMap<String, OsString>> = Default::default();
+}
+
+/// Browser build: the process has no environment, so the host page sets values here.
+/// Also honoured natively (handy in tests); `std::env::var_os` otherwise.
+pub fn set_var(name: &str, value: impl Into<OsString>) {
+    OVERRIDES.with(|o| o.borrow_mut().insert(name.to_owned(), value.into()));
+}
+
+pub fn var_os(name: &str) -> Option<OsString> {
+    OVERRIDES.with(|o| o.borrow().get(name).cloned()).or_else(|| std::env::var_os(name))
 }
 
 fn env_with(name: &str, read: impl Fn(&str) -> Option<OsString>) -> Option<OsString> {
@@ -464,4 +478,48 @@ mod xdg_tests {
             );
         }
     }
+}
+
+/// Scratch directory removed on drop. Native: `tempfile::TempDir`. Browser: a directory in the
+/// in-memory file system (`tempfile` would panic, there is no OS temp dir).
+#[cfg(not(target_arch = "wasm32"))]
+pub use tempfile::TempDir;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn tempdir() -> std::io::Result<TempDir> {
+    tempfile::tempdir()
+}
+
+#[cfg(target_arch = "wasm32")]
+pub struct TempDir(PathBuf);
+
+#[cfg(target_arch = "wasm32")]
+impl TempDir {
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn tempdir() -> std::io::Result<TempDir> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let dir = PathBuf::from(format!("/tmp/slicenv-{}", NEXT.fetch_add(1, Ordering::Relaxed)));
+    fs::create_dir_all(&dir)?;
+    Ok(TempDir(dir))
+}
+
+/// `std::process::id()` panics in the browser build.
+pub fn pid() -> u32 {
+    #[cfg(target_arch = "wasm32")]
+    return 1;
+    #[cfg(not(target_arch = "wasm32"))]
+    std::process::id()
 }

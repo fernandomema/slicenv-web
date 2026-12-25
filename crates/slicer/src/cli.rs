@@ -1,10 +1,11 @@
 //! Запуск консольного Bambu Studio: `bambu-studio --slice N … model.3mf`.
 
+use web_time::Instant; // std::time::Instant panics in wasm32
 use paths::{FsKindExt as _, PathExt as _};
 use std::{
     path::PathBuf,
     process::{Command, Stdio},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use paths::fs;
 
@@ -421,7 +422,7 @@ pub struct SliceOutput {
 }
 
 /// Попередження нарізки: повідомлення рушія окремо від підстановок значень.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SliceWarning {
     /// Повідомлення рушія: текст (`It seems object … has a floating cantilever`) або код
     /// (`bed_temperature_too_high_than_filament`, див. [`SliceWarning::engine_code`]).
@@ -524,8 +525,8 @@ pub fn slice_with_engine_cancellable(
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| "model".into());
     // Each run is isolated: stale outputs and slicer caches cannot cross engine/version boundaries.
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
+    let nonce = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
     let work = cache_dir()
@@ -534,7 +535,7 @@ pub fn slice_with_engine_cancellable(
         .join(format!(
             "{stem}-plate{}-{}-{nonce}",
             request.plate,
-            std::process::id()
+            paths::pid()
         ));
     fs::create_dir_all(&work)?;
     struct Cleanup<'a>(&'a SliceCancellation, &'a std::path::Path);
@@ -630,6 +631,43 @@ pub fn slice_with_engine_cancellable(
     )?;
     drop(write_span);
 
+    let prepared = Prepared {
+        request,
+        work: work.clone(),
+        output_name,
+        log_path,
+        project_settings,
+        package_meta,
+        started,
+    };
+    #[cfg(target_arch = "wasm32")]
+    return crate::remote::run_remote(&prepared, &info, cancellation);
+    #[cfg(not(target_arch = "wasm32"))]
+    execute(engine, &info, &prepared, cancellation)
+}
+
+/// Все, що потрібно для запуску рушія після розгортання профілів. У браузері це пакується
+/// й відправляється на сервер нарізки (`crate::remote`), де викликається [`execute`].
+pub(crate) struct Prepared {
+    pub request: SliceRequest,
+    pub work: PathBuf,
+    pub output_name: String,
+    pub log_path: PathBuf,
+    pub project_settings: serde_json::Map<String, Value>,
+    pub package_meta: crate::safe_mode::PackageMeta,
+    pub started: Instant,
+}
+
+/// Запуск рушія зі стадіями сумісного режиму (процес; лише native).
+pub(crate) fn execute(
+    engine: &Engine,
+    info: &EngineInfo,
+    prepared: &Prepared,
+    cancellation: &SliceCancellation,
+) -> Result<SliceOutput> {
+    let Prepared { request, work, output_name, log_path, project_settings, package_meta, started } = prepared;
+    let (started, request) = (*started, request.clone());
+    let (work, output_name, log_path) = (work.as_path(), output_name.as_str(), log_path.as_path());
     // Сумісний режим (див. `safe_mode`): після аварії рушія — безпечніша стадія; досягнута
     // стадія запам’ятовується для цього рушія, щоб наступна нарізка не падала знову.
     let memory = Memory::new(Memory::default_path());
@@ -645,14 +683,14 @@ pub fn slice_with_engine_cancellable(
     loop {
         let attempt = SliceAttempt {
             engine,
-            info: &info,
+            info,
             request: &request,
             cancellation,
-            work: &work,
-            output_name: &output_name,
-            log_path: &log_path,
-            project_settings: &project_settings,
-            package_meta: &package_meta,
+            work,
+            output_name,
+            log_path,
+            project_settings,
+            package_meta,
             started,
         };
         match attempt.run(stage) {
@@ -1379,7 +1417,7 @@ Start processing gcode,  Resident memory: 333MB; Shared memory: 84MB; Private me
 
     #[test]
     fn progress_is_read_from_orca_log_in_work_dir() {
-        let dir = std::env::temp_dir().join(format!("slicenv-orca-log-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("slicenv-orca-log-{}", paths::pid()));
         fs::create_dir_all(&dir).unwrap();
         let orca = dir.join("00000.log");
         fs::write(&orca, "default_status_callback: percent=80, warning_step=-1, message=Generating G-code: layer 12, message_type=0\n").unwrap();

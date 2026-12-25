@@ -518,7 +518,7 @@ mod reveal_tests {
 mod untitled_tests {
     #[test]
     fn untitled_name_skips_existing_files() {
-        let dir = std::env::temp_dir().join(format!("slicenv-untitled-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("slicenv-untitled-{}", paths::pid()));
         paths::fs::create_dir_all(&dir).unwrap();
         assert_eq!(super::untitled_path(&dir, "Без назви"), dir.join("Без назви.3mf"));
         paths::fs::write(dir.join("Без назви.3mf"), b"").unwrap();
@@ -529,7 +529,7 @@ mod untitled_tests {
     /// Порожній проєкт з «Нового проєкту» зберігається в 3MF і відкривається з тією самою пластиною.
     #[test]
     fn empty_project_round_trips_through_3mf() {
-        let dir = std::env::temp_dir().join(format!("slicenv-empty-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("slicenv-empty-{}", paths::pid()));
         paths::fs::create_dir_all(&dir).unwrap();
         let mut project = project::Project::default();
         project.add_plate("").unwrap();

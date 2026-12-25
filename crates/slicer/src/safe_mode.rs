@@ -130,7 +130,7 @@ impl Memory {
         }
         let tmp = self
             .path
-            .with_extension(format!("tmp{}", std::process::id()));
+            .with_extension(format!("tmp{}", paths::pid()));
         fs::write(&tmp, serde_json::to_vec_pretty(&all)?)?;
         fs::rename(&tmp, &self.path)?;
         Ok(())

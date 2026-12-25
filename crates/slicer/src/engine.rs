@@ -131,7 +131,7 @@ pub struct Engine {
     pub path: PathBuf,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct EngineInfo {
     /// Рядок версії з `--help` як є («OrcaSlicer-01.10.01.50», «BambuStudio-02.03.00.70»):
     /// входить в `identity` і в пошук каталогу профілів — для показу не призначений.
@@ -151,7 +151,7 @@ impl EngineInfo {
 
 impl Engine {
     pub fn discover(kind: EngineKind) -> Result<Self> {
-        if let Some(path) = env::var_os(kind.env_var()) {
+        if let Some(path) = paths::var_os(kind.env_var()) {
             let path = PathBuf::from(path);
             if path.vis_file() {
                 return Ok(Self { kind, path });
@@ -276,6 +276,19 @@ impl Engine {
     /// запускала б `--help` ще раз (Orca 2.4 через `AppRun` — 0,3–0,5 с стіни, 0,3 с CPU).
     /// Оновлений на місці рушій має інший розмір або час зміни — і пробується знову.
     pub fn probe_cancellable(&self, cancellation: &crate::SliceCancellation) -> Result<EngineInfo> {
+        // Browser: the engine lives on the slicing server; its `EngineInfo` was fetched at start.
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = cancellation;
+            let bytes = fs::read("/web-engine/engine.json").context("no remote engine info")?;
+            return Ok(serde_json::from_slice(&bytes)?);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.probe_native(cancellation)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn probe_native(&self, cancellation: &crate::SliceCancellation) -> Result<EngineInfo> {
         let binary = fs::canonicalize(&self.path)
             .with_context(|| format!("missing engine {}", self.path.display()))?;
         let key = ProbeKey::new(self.kind, &self.path, &binary);
@@ -383,6 +396,21 @@ impl Engine {
     }
 
     pub fn export_defaults(&self) -> Result<serde_json::Map<String, serde_json::Value>> {
+        // Browser: the server exported them at start (`/api/defaults`), the page stored them in memory.
+        #[cfg(target_arch = "wasm32")]
+        {
+            let bytes = fs::read("/web-engine/defaults.json").context("no remote engine defaults")?;
+            return serde_json::from_slice::<serde_json::Value>(&bytes)?
+                .as_object()
+                .cloned()
+                .context("defaults must be a JSON object");
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.export_defaults_native()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn export_defaults_native(&self) -> Result<serde_json::Map<String, serde_json::Value>> {
         let info = self.probe()?;
         if !info.supports_flag("--export-settings") {
             bail!("{} does not support --export-settings", self.kind.name());

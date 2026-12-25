@@ -1,0 +1,20 @@
+[package]
+name = "web-server"
+description = "Static file + slicing server for the browser build of Slicenv (runs a local OrcaSlicer/Bambu Studio)."
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "slicenv-web-server"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+paths.workspace = true
+slicer.workspace = true
+serde_json.workspace = true
+tiny_http = "0.12"
+tar = "0.4"
+flate2 = "1"

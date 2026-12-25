@@ -1425,7 +1425,7 @@ fn write_archive(path: &Path, entries: BTreeMap<String, Arc<[u8]>>, mode: Archiv
         .unwrap_or_else(|| Path::new("."));
     let mut temp = None;
     for serial in 0..1000 {
-        let candidate = parent.join(format!(".project-{}-{serial}.3mf.tmp", std::process::id()));
+        let candidate = parent.join(format!(".project-{}-{serial}.3mf.tmp", paths::pid()));
         match paths::fs::OpenOptions::new()
             .create_new(true)
             .read(true)
@@ -1455,6 +1455,7 @@ fn write_archive(path: &Path, entries: BTreeMap<String, Arc<[u8]>>, mode: Archiv
         if mode == ArchiveMode::Durable {
             file.sync_all()?;
         }
+        drop(file); // the in-memory fs (browser) stores the bytes when the handle is closed
         paths::fs::rename(&temp_path, path)?;
         Ok(())
     })();

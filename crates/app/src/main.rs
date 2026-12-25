@@ -191,6 +191,9 @@ fn main() {
     }
     let (cloud, cloud_shutdown) = device::spawn_cloud();
     wasm_bindgen_futures::spawn_local(async move {
+        if web_install_remote_engine().await.is_none() {
+            web_sys::console::warn_1(&"no slicing server: running without an engine".into());
+        }
         let open_file = web_open_from_url().await;
         match Renderer::new_async().await {
             Ok(renderer) => run_app(renderer, None, open_file, cloud, cloud_shutdown),
@@ -201,21 +204,63 @@ fn main() {
     });
 }
 
+#[cfg(target_arch = "wasm32")]
+async fn fetch_bytes(url: &str) -> Option<Vec<u8>> {
+    use wasm_bindgen::JsCast as _;
+    let window = web_sys::window()?;
+    let response = wasm_bindgen_futures::JsFuture::from(window.fetch_with_str(url)).await.ok()?;
+    let response: web_sys::Response = response.dyn_into().ok()?;
+    if !response.ok() {
+        return None;
+    }
+    let buffer = wasm_bindgen_futures::JsFuture::from(response.array_buffer().ok()?).await.ok()?;
+    Some(js_sys::Uint8Array::new(&buffer).to_vec())
+}
+
 /// `?open=<url>`: fetches a model into the in-memory file system and opens it at start
 /// (links, and the only way to drive the app in automated browser tests).
 #[cfg(target_arch = "wasm32")]
 async fn web_open_from_url() -> Option<PathBuf> {
-    use wasm_bindgen::JsCast as _;
-    let window = web_sys::window()?;
-    let search = window.location().search().ok()?;
+    let search = web_sys::window()?.location().search().ok()?;
     let url = search.trim_start_matches('?').split('&').find_map(|kv| kv.strip_prefix("open="))?.to_owned();
-    let response = wasm_bindgen_futures::JsFuture::from(window.fetch_with_str(&url)).await.ok()?;
-    let response: web_sys::Response = response.dyn_into().ok()?;
-    let buffer = wasm_bindgen_futures::JsFuture::from(response.array_buffer().ok()?).await.ok()?;
+    let bytes = fetch_bytes(&url).await?;
     let name = url.rsplit('/').next().unwrap_or("model");
     let path = PathBuf::from("/upload").join(name);
-    paths::vfs::put(&path, js_sys::Uint8Array::new(&buffer).to_vec());
+    paths::vfs::put(&path, bytes);
     Some(path)
+}
+
+/// Asks the slicing server (`slicenv-web-server`, same origin) for its engine and profiles and
+/// installs them as a virtual engine: `slicer` then runs jobs remotely (`slicer::remote`).
+#[cfg(target_arch = "wasm32")]
+async fn web_install_remote_engine() -> Option<()> {
+    use std::io::Read as _;
+    let reply = fetch_bytes("/api/engine").await?;
+    let reply: serde_json::Value = serde_json::from_slice(&reply).ok()?;
+    let kind = reply["kind"].as_str()?.to_owned();
+    paths::vfs::put("/web-engine/engine.json", serde_json::to_vec(&reply["info"]).ok()?);
+    paths::vfs::put("/web-engine/defaults.json", fetch_bytes("/api/defaults").await?);
+    let tgz = fetch_bytes("/profiles.tar.gz").await?;
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(tgz.as_slice()));
+    for entry in archive.entries().ok()? {
+        let mut entry = entry.ok()?;
+        if !entry.header().entry_type().is_file() {
+            continue;
+        }
+        let name = entry.path().ok()?.to_string_lossy().into_owned();
+        let mut bytes = Vec::new();
+        entry.read_to_end(&mut bytes).ok()?;
+        paths::vfs::put(format!("/web-engine/profiles/{name}"), bytes);
+    }
+    let (engine_var, root_var) = match kind.as_str() {
+        "orca" => ("ORCA_SLICER", "ORCA_PROFILE_ROOT"),
+        _ => ("BAMBU_STUDIO", "SLICENV_PROFILE_ROOT"),
+    };
+    let binary = format!("/web-engine/bin/{kind}");
+    paths::vfs::put(&binary, b"remote".to_vec());
+    paths::set_var(engine_var, binary);
+    paths::set_var(root_var, "/web-engine/profiles");
+    Some(())
 }
 
 fn run_app(

@@ -676,7 +676,7 @@ fn unique() -> String {
         .duration_since(SystemTime::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or_default();
-    format!("{}-{nanos}", std::process::id())
+    format!("{}-{nanos}", paths::pid())
 }
 
 /// ISO 8601 UTC без сторонніх крейтів.
@@ -1119,7 +1119,7 @@ fn relocate(entry: &Path, family: &str, data: Value) -> Value {
         healed["profile_paths"] = paths.iter().map(|p| Value::from(rebase(p.as_str().unwrap_or("")))).collect();
     }
     if let Ok(bytes) = serde_json::to_vec_pretty(&healed) {
-        let temp = entry.join(format!(".manifest.json.tmp.{}", std::process::id()));
+        let temp = entry.join(format!(".manifest.json.tmp.{}", paths::pid()));
         if paths::fs::write(&temp, bytes).is_ok() {
             paths::fs::rename(&temp, entry.join("manifest.json")).ok();
         }

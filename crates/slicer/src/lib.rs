@@ -1,6 +1,7 @@
 //! Нарізка через консольний Bambu Studio з установленими Bambu Studio / OrcaSlicer профілями.
 
 pub mod backend;
+pub mod remote;
 mod cli;
 mod engine;
 mod orca_compat;

@@ -398,8 +398,9 @@ impl OpenOptions {
         if existing.is_none() && !(self.create || self.create_new) {
             return Err(not_found(&p));
         }
+        let is_new = existing.is_none();
         let mut data = existing.unwrap_or_default();
-        let dirty = existing_missing_or_truncating(&data, self.truncate);
+        let dirty = self.truncate || is_new;
         if self.truncate {
             data.clear();
         }
@@ -411,9 +412,7 @@ impl OpenOptions {
         Ok(file)
     }
 }
-fn existing_missing_or_truncating(_data: &[u8], truncate: bool) -> bool {
-    truncate
-}
+
 
 #[cfg(test)]
 mod tests {

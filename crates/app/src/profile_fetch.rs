@@ -256,7 +256,7 @@ fn chrono_now() -> String {
 fn publish(stage: &Path, target: &Path) -> Result<()> {
     let backup = target.with_file_name(format!(
         ".backup-{}-{}",
-        std::process::id(),
+        paths::pid(),
         chrono_now()
     ));
     if target.exists() {
