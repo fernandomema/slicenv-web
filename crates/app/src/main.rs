@@ -256,11 +256,14 @@ async fn web_restore_fs() {
     let load: js_sys::Function = js_sys::Reflect::get(&store, &"load".into()).unwrap().unchecked_into();
     if let Ok(promise) = load.call0(&store)
         && let Ok(value) = wasm_bindgen_futures::JsFuture::from(js_sys::Promise::from(promise)).await
-        && !value.is_null()
-        && !value.is_undefined()
     {
-        paths::vfs::restore(&js_sys::Uint8Array::new(&value).to_vec());
+        // [local blob, newer server blob?]: later ones win.
+        for blob in js_sys::Array::from(&value).iter() {
+            paths::vfs::restore(&js_sys::Uint8Array::new(&blob).to_vec());
+        }
     }
+    let start: js_sys::Function = js_sys::Reflect::get(&store, &"start".into()).unwrap().unchecked_into();
+    let _ = start.call1(&store, &js_sys::Uint8Array::from(paths::vfs::snapshot_sync().as_slice()));
     wasm_bindgen_futures::spawn_local(async move {
         let save: js_sys::Function = js_sys::Reflect::get(&store, &"save".into()).unwrap().unchecked_into();
         let mut saved = paths::vfs::generation();
@@ -269,7 +272,11 @@ async fn web_restore_fs() {
             let now = paths::vfs::generation();
             if now != saved {
                 saved = now;
-                let _ = save.call1(&store, &js_sys::Uint8Array::from(paths::vfs::snapshot().as_slice()));
+                let _ = save.call2(
+                    &store,
+                    &js_sys::Uint8Array::from(paths::vfs::snapshot().as_slice()),
+                    &js_sys::Uint8Array::from(paths::vfs::snapshot_sync().as_slice()),
+                );
             }
         }
     });

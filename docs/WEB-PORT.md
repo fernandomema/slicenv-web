@@ -222,3 +222,19 @@ minute) and by the button "Use the Bambu account of the CRM" (`POST /api/cloud/c
 reaches the browser and is never logged or echoed in errors. Tested against a mock CRM for 404 / 410 / 403 / unreachable only.
 Unverified: whether the plugin keeps the session alive with an empty refresh token until the CRM token's own expiry (about 90 days), and
 the whole success path with a real token (needs the user to try it once).
+
+## Settings sync (account-bound)
+
+`GET/PUT <base>/api/state` keeps one blob per user in `<data-dir>/state/<user>.bin` (8-byte LE version + payload,
+atomic write, max 5 MB, newest `X-State-Version` wins; an older PUT gets 409). The user is `X-CRM-User`, accepted only
+when `--trust-forward-auth` is on, a proxy secret is configured and `X-Proxy-Secret` matched; it must be
+`[A-Za-z0-9_-]{1,64}` (else 400). Without the header (local token mode) the user is `local`.
+
+Client (`www/index.html`, `slicenv-store`): at start `load()` asks the server (4 s timeout); if its version is newer
+than the one in IndexedDB it is applied on top of the local blob, so the welcome wizard does not reappear on a new PC.
+If the server has nothing (or an older copy) the local settings are uploaded. After that, changes are pushed 5 s
+after they happen, only when the synced subset changed. Network errors only log a console warning.
+
+What syncs (`paths::vfs::snapshot_sync`): every persistent VFS file of at most 1 MB (config: preferences, wizard
+state, engines.json, user presets, ...), total at most 4 MB (otherwise nothing is synced). Never synced: `/web-engine`,
+`/tmp`, `/download`, `/upload`, `.cache`, bigger files. File deletions are not propagated.

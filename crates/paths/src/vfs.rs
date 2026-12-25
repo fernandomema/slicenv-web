@@ -36,11 +36,10 @@ fn persistent(p: &Path) -> bool {
         && !p.components().any(|c| c.as_os_str() == ".cache")
 }
 
-/// Serialises the persistent files: repeated (u32 path len, path, u64 len, bytes).
-pub fn snapshot() -> Vec<u8> {
+fn encode(keep: impl Fn(&Path, &[u8]) -> bool) -> Vec<u8> {
     FS.with(|fs| {
         let mut out = Vec::new();
-        for (p, bytes) in fs.borrow().files.iter().filter(|(p, _)| persistent(p)) {
+        for (p, bytes) in fs.borrow().files.iter().filter(|(p, b)| persistent(p) && keep(p, b)) {
             let name = p.to_string_lossy();
             out.extend((name.len() as u32).to_le_bytes());
             out.extend(name.as_bytes());
@@ -49,6 +48,22 @@ pub fn snapshot() -> Vec<u8> {
         }
         out
     })
+}
+
+/// Serialises the persistent files: repeated (u32 path len, path, u64 len, bytes).
+pub fn snapshot() -> Vec<u8> {
+    encode(|_, _| true)
+}
+
+/// Max size of one synced file and of the whole synced blob (the server accepts 5 MB).
+const SYNC_FILE_MAX: usize = 1 << 20;
+const SYNC_TOTAL_MAX: usize = 4 << 20;
+
+/// The part of [`snapshot`] that follows the user's account (settings and presets): small files only
+/// (models, caches and anything big stay in this browser). Empty when over the total cap.
+pub fn snapshot_sync() -> Vec<u8> {
+    let out = encode(|_, b| b.len() <= SYNC_FILE_MAX);
+    if out.len() > SYNC_TOTAL_MAX { Vec::new() } else { out }
 }
 
 pub fn restore(mut data: &[u8]) {

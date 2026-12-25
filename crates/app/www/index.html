@@ -12,13 +12,67 @@
   });
   // ?reset forgets the saved settings (wizard, presets) before the app starts.
   if (new URLSearchParams(location.search).has("reset")) indexedDB.deleteDatabase("slicenv");
+  // Settings follow the account: the server keeps a copy (GET/PUT <base>/api/state, newest version wins).
+  // Everything here is best effort: a missing or unreachable server just means "browser only".
+  const base = location.pathname.replace(/[^/]*$/, "").replace(/\/$/, "");
+  const token = (location.hash.match(/token=([^&]+)/) || [])[1];
+  const remote = (init = {}) => fetch(base + "/api/state", {
+    ...init, cache: "no-store", signal: AbortSignal.timeout(init.timeout ?? 4000),
+    headers: { ...(token ? { Authorization: "Bearer " + token } : {}), ...init.headers },
+  });
+  const idbGet = (key) => idb().then((db) => new Promise((ok) => {
+    const q = db.transaction("fs").objectStore("fs").get(key);
+    q.onsuccess = () => ok(q.result ?? null);
+    q.onerror = () => ok(null);
+  }));
+  const idbPut = (key, value) => idb().then((db) => { db.transaction("fs", "readwrite").objectStore("fs").put(value, key); });
+  const fnv = (a) => { let h = 2166136261; for (let i = 0; i < a.length; i++) h = Math.imul(h ^ a[i], 16777619); return h + ":" + a.length; };
+  const sync = { version: 0, serverVersion: null, hash: null, timer: 0 };
+  const push = () => {
+    sync.timer = 0;
+    if (!sync.bytes?.length) return;
+    remote({ method: "PUT", body: sync.bytes, timeout: 20000, headers: { "X-State-Version": String(sync.version) } })
+      .then((r) => { if (r.ok) sync.serverVersion = sync.version; else console.warn("settings sync: HTTP " + r.status); })
+      .catch((e) => console.warn("settings sync:", e.message));
+  };
   window.slicenvStore = {
-    load: () => idb().then((db) => new Promise((ok) => {
-      const q = db.transaction("fs").objectStore("fs").get("blob");
-      q.onsuccess = () => ok(q.result ?? null);
-      q.onerror = () => ok(null);
-    })),
-    save: (bytes) => idb().then((db) => { db.transaction("fs", "readwrite").objectStore("fs").put(bytes, "blob"); }),
+    // Returns [local blob, server blob?]; the server one is applied last when it is newer.
+    load: async () => {
+      sync.version = (await idbGet("version")) ?? 0;
+      const local = await idbGet("blob");
+      const out = local ? [local] : [];
+      try {
+        const r = await remote();
+        if (r.status === 404) sync.serverVersion = 0;
+        else if (r.ok) {
+          sync.serverVersion = Number(r.headers.get("X-State-Version")) || 0;
+          if (sync.serverVersion > sync.version) {
+            out.push(new Uint8Array(await r.arrayBuffer()));
+            sync.version = sync.serverVersion;
+            idbPut("version", sync.version);
+          }
+        }
+      } catch (e) { console.warn("settings sync:", e.message); }
+      return out;
+    },
+    // Called once after the saved state was applied: uploads what only this browser has.
+    start: (settings) => {
+      sync.hash = fnv(settings);
+      sync.bytes = settings;
+      if (settings.length && sync.serverVersion !== null && sync.serverVersion < sync.version) push();
+      else if (settings.length && sync.serverVersion === 0) { sync.version ||= Date.now(); idbPut("version", sync.version); push(); }
+    },
+    save: (bytes, settings) => {
+      idbPut("blob", bytes);
+      const hash = fnv(settings);
+      if (hash === sync.hash) return;
+      sync.hash = hash;
+      sync.bytes = settings;
+      sync.version = Math.max(Date.now(), sync.version + 1);
+      idbPut("version", sync.version);
+      clearTimeout(sync.timer);
+      sync.timer = setTimeout(push, 5000);
+    },
   };
 </script>
 <script type="module">

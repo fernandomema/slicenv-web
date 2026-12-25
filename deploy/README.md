@@ -35,3 +35,9 @@ Sin esa variable en el CRM el endpoint responde 404. *Aprobacion: variables de e
 ## Limites conocidos
 - El envio por nube con el plugin oficial puede responder `-26` (firma) segun firmware; el usuario lo ha probado funcionando con su A1.
 - `docker build` no se ha ejecutado aqui (disco local al 95 %): el Dockerfile esta revisado por lectura.
+
+## Ajustes por usuario (`/api/state`)
+
+El servidor guarda los ajustes del navegador (asistente, preferencias, presets) en `/data/state/<usuario>.bin`
+(volumen `slicenv-data`, incluir en backups). El usuario viene de la cabecera `X-CRM-User`, que el proxy del CRM debe
+enviar junto a `X-Proxy-Secret`; sin ella (o sin secreto) se usa `local`. Detalles en `docs/WEB-PORT.md`.

@@ -10,6 +10,7 @@ use std::{
 };
 
 mod bambu;
+mod state;
 mod thumbs;
 mod legacy_cloud;
 
@@ -262,6 +263,47 @@ fn handle_cloud(cloud: &Backend, mut req: Request, url: &str, max_upload: u64) {
     }
 }
 
+/// Settings sync user: `X-CRM-User` only when the proxy proved itself with `X-Proxy-Secret`; otherwise `local`.
+fn state_user(req: &Request, args: &Args) -> Option<String> {
+    let value = |name: &'static str| req.headers().iter().find(|h| h.field.equiv(name)).map(|h| h.value.as_str().to_owned());
+    let proxied = args.trust_forward_auth && args.proxy_secret.as_deref().is_some_and(|s| value("X-Proxy-Secret").is_some_and(|v| ct_eq(&v, s)));
+    match value("X-CRM-User").filter(|_| proxied) {
+        Some(user) => state::sanitize(&user),
+        None => Some("local".into()),
+    }
+}
+
+fn handle_state(mut req: Request, args: &Args) {
+    let Some(user) = state_user(&req, args) else {
+        return respond(req, 400, "text/plain", b"bad user".to_vec());
+    };
+    if req.method() == &Method::Get {
+        return match state::read(&args.data_dir, &user) {
+            Some((version, bytes)) => {
+                let r = Response::from_data(bytes).with_header(header("Content-Type", "application/octet-stream")).with_header(header("X-State-Version", &version.to_string())).with_header(header("Cache-Control", "no-store"));
+                let _ = req.respond(secure(r));
+            }
+            None => respond(req, 404, "text/plain", b"no state".to_vec()),
+        };
+    }
+    let version = req.headers().iter().find(|h| h.field.equiv("X-State-Version")).and_then(|h| h.value.as_str().parse::<u64>().ok());
+    let Some(version) = version else {
+        return respond(req, 400, "text/plain", b"X-State-Version required".to_vec());
+    };
+    let mut body = Vec::new();
+    if req.as_reader().take(state::MAX_BYTES + 1).read_to_end(&mut body).is_err() || body.len() as u64 > state::MAX_BYTES {
+        return respond(req, 413, "text/plain", b"state too large".to_vec());
+    }
+    match state::write(&args.data_dir, &user, version, &body) {
+        Ok(()) => respond(req, 204, "text/plain", Vec::new()),
+        Err(0) => respond(req, 500, "text/plain", b"cannot save".to_vec()),
+        Err(current) => {
+            let r = Response::from_data(b"newer state on server".to_vec()).with_status_code(409).with_header(header("X-State-Version", &current.to_string()));
+            let _ = req.respond(secure(r));
+        }
+    }
+}
+
 /// Constant-time comparison so a secret cannot be guessed byte by byte from response times.
 fn ct_eq(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
@@ -414,6 +456,13 @@ fn main() -> Result<()> {
                     }
                 }
                 let _ = std::fs::remove_dir_all(&scratch);
+            }
+            (Method::Get | Method::Put, "/api/state") => {
+                if !authorized(&req, &args) {
+                    respond(req, 401, "text/plain", b"missing or wrong bearer token".to_vec());
+                    continue;
+                }
+                handle_state(req, &args);
             }
             (_, p) if p.starts_with("/api/cloud/") => {
                 if !authorized(&req, &args) {
