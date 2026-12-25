@@ -86,7 +86,7 @@ impl Catalog {
 /// Каталоги мови `lang` поруч із виконуваним файлом рушія: `<bin>/resources/i18n/<lang>`,
 /// `<bin>/../resources/…` (AppImage, portable zip) і `Contents/Resources` на macOS.
 pub fn engine_catalog(binary: &Path, lang: &str) -> Catalog {
-    let binary = std::fs::canonicalize(binary).unwrap_or_else(|_| binary.to_owned());
+    let binary = paths::fs::canonicalize(binary).unwrap_or_else(|_| binary.to_owned());
     let mut roots = Vec::new();
     if let Some(dir) = binary.parent() {
         roots.push(dir.join("resources"));
@@ -97,7 +97,7 @@ pub fn engine_catalog(binary: &Path, lang: &str) -> Catalog {
     }
     let mut catalog = Catalog::default();
     for dir in roots.iter().map(|r| r.join("i18n").join(lang)) {
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        let Ok(entries) = paths::fs::read_dir(&dir) else { continue };
         let mut files: Vec<_> = entries
             .flatten()
             .map(|e| e.path())
@@ -105,7 +105,7 @@ pub fn engine_catalog(binary: &Path, lang: &str) -> Catalog {
             .collect();
         files.sort();
         for file in files {
-            match std::fs::read(&file).map_err(anyhow::Error::from).and_then(|b| Catalog::parse(&b)) {
+            match paths::fs::read(&file).map_err(anyhow::Error::from).and_then(|b| Catalog::parse(&b)) {
                 Ok(found) => catalog.merge(found),
                 Err(e) => eprintln!("[i18n] {}: {e:#}", file.display()),
             }

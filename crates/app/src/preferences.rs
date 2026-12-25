@@ -1,4 +1,5 @@
 //! Application/editor preferences, separate from engine presets and project data.
+use paths::{FsKindExt as _, PathExt as _};
 use crate::{
     theme,
     ui::{self, IconName, Toggle as _},
@@ -108,7 +109,7 @@ impl Preferences {
         #[cfg(target_arch = "wasm32")]
         let read = paths::vfs::read(path);
         #[cfg(not(target_arch = "wasm32"))]
-        let read = std::fs::read(path);
+        let read = paths::fs::read(path);
         let bytes = match read {
             Ok(v) => v,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
@@ -146,7 +147,7 @@ impl Preferences {
             return Ok(());
         }
         #[cfg(not(target_arch = "wasm32"))]
-        std::fs::create_dir_all(parent)?;
+        paths::fs::create_dir_all(parent)?;
         #[cfg(not(target_arch = "wasm32"))]
         let mut temp = tempfile::NamedTempFile::new_in(parent)?;
         #[cfg(not(target_arch = "wasm32"))]
@@ -677,7 +678,7 @@ mod tests {
     fn preferences_keep_unknown_fields_and_load_old_partial_files() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("preferences.json");
-        std::fs::write(
+        paths::fs::write(
             &path,
             br#"{"light":true,"last_scheme":999,"future_editor_option":{"x":2}}"#,
         )
@@ -699,7 +700,7 @@ mod tests {
         );
         assert!(!Preferences::default().wizard_done);
         assert_eq!(Preferences::default().language, crate::i18n::system_language());
-        std::fs::write(&path, br#"{"wizard_done":false}"#).unwrap();
+        paths::fs::write(&path, br#"{"wizard_done":false}"#).unwrap();
         assert!(!Preferences::load_from(&path).unwrap().wizard_done);
     }
 
@@ -708,18 +709,18 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("preferences.json");
         // Файл версії без «Моїх принтерів»: порожній перелік — у списку все, як було.
-        std::fs::write(&path, br#"{"wizard_done":true,"printer":"Bambu Lab A1 0.4 nozzle"}"#).unwrap();
+        paths::fs::write(&path, br#"{"wizard_done":true,"printer":"Bambu Lab A1 0.4 nozzle"}"#).unwrap();
         let mut prefs = Preferences::load_from(&path).unwrap();
         assert!(prefs.my_printers.is_empty());
         assert!(prefs.my_filaments.is_empty());
         assert_eq!(prefs.printer, "Bambu Lab A1 0.4 nozzle");
         prefs.my_printers = vec![crate::my_printers::PrinterKey { vendor: "BBL".into(), model: "Bambu Lab A1".into() }];
         prefs.save_to(&path).unwrap();
-        let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let saved: serde_json::Value = serde_json::from_slice(&paths::fs::read(&path).unwrap()).unwrap();
         assert_eq!(saved["my_printers"][0]["model"], "Bambu Lab A1");
         prefs.my_filaments = vec!["Bambu PLA Basic".into()];
         prefs.save_to(&path).unwrap();
-        let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let saved: serde_json::Value = serde_json::from_slice(&paths::fs::read(&path).unwrap()).unwrap();
         assert_eq!(saved["my_filaments"][0], "Bambu PLA Basic");
         assert_eq!(Preferences::load_from(&path).unwrap(), prefs);
     }
@@ -729,18 +730,18 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("preferences.json");
         assert_eq!(Preferences::default().theme, theme::ThemeChoice::System);
-        std::fs::write(&path, br#"{"light":false}"#).unwrap();
+        paths::fs::write(&path, br#"{"light":false}"#).unwrap();
         assert_eq!(
             Preferences::load_from(&path).unwrap().theme,
             theme::ThemeChoice::System
         );
         // Новий ключ перемагає застарілий.
-        std::fs::write(&path, br#"{"light":true,"theme":"omarchy"}"#).unwrap();
+        paths::fs::write(&path, br#"{"light":true,"theme":"omarchy"}"#).unwrap();
         let prefs = Preferences::load_from(&path).unwrap();
         assert_eq!(prefs.theme, theme::ThemeChoice::Omarchy);
         prefs.save_to(&path).unwrap();
         let saved: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            serde_json::from_slice(&paths::fs::read(&path).unwrap()).unwrap();
         assert_eq!(saved["theme"], "omarchy");
         assert!(saved.get("light").is_none());
     }
@@ -769,12 +770,12 @@ impl Workspace {
         let binary = std::env::current_exe()
             .ok()
             .map(|p| p.with_file_name(&mcp_name))
-            .filter(|p| p.is_file())
+            .filter(|p| p.vis_file())
             .or_else(|| {
                 std::env::var_os("PATH").and_then(|v| {
                     std::env::split_paths(&v)
                         .map(|p| p.join(&mcp_name))
-                        .find(|p| p.is_file())
+                        .find(|p| p.vis_file())
                 })
             })
             .map_or_else(|| "slicenv-mcp".to_owned(), |p| p.display().to_string());

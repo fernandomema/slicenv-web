@@ -1942,7 +1942,7 @@ impl SliceInput {
         let Some(project) = self.project.as_ref() else {
             return Ok(path);
         };
-        std::fs::create_dir_all(dir)?;
+        paths::fs::create_dir_all(dir)?;
         let stem = path
             .file_stem()
             .unwrap_or_default()
@@ -1993,7 +1993,7 @@ impl SliceInput {
         }
         let migrated = crate::migration::apply(project, &configs, &report, &selected)?;
         let path = self.path.clone().context("файл не відкрито")?;
-        std::fs::create_dir_all(dir)?;
+        paths::fs::create_dir_all(dir)?;
         let stem = path
             .file_stem()
             .unwrap_or_default()

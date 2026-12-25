@@ -35,7 +35,7 @@ fn bambu_label(bed_type: &str) -> String {
 }
 
 fn image(path: &Path) -> Option<BedImage> {
-    let bytes = std::fs::read(path).ok()?;
+    let bytes = paths::fs::read(path).ok()?;
     let ext = path.extension()?.to_string_lossy().to_ascii_lowercase();
     match ext.as_str() {
         "svg" => Some(BedImage::Svg(bytes)),
@@ -262,7 +262,7 @@ mod tests {
     fn bambu_bed_without_svg_gets_one_line_label_instead_of_logo() {
         let dir = tempfile::tempdir().unwrap();
         let logo = dir.path().join("bbl-3dp-logo.svg");
-        std::fs::write(&logo, br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>"#).unwrap();
+        paths::fs::write(&logo, br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>"#).unwrap();
         let res = |vendor: &str| slicer::BedResources {
             vendor: vendor.into(),
             model: None,

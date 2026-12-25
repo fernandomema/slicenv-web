@@ -7,12 +7,13 @@
 //! (`PresetBundle::import_json_presets`): тип визначають за `*_settings_id`, батька шукають
 //! за `inherits` і без нього файл пропускають.
 
+use paths::{FsKindExt as _, PathExt as _};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
     io::Write as _,
     path::Path,
 };
+use paths::fs;
 
 use anyhow::{Context as _, Result, bail};
 use serde_json::{Map, Value, json};
@@ -363,7 +364,7 @@ impl PresetStore {
         if validate_user_name(name).is_err() || name.trim() != name {
             return Some(ImportProblem::BadName);
         }
-        if self.get(kind, name).is_some() || self.own_root.join(kind.dir()).join(format!("{name}.json")).exists() {
+        if self.get(kind, name).is_some() || self.own_root.join(kind.dir()).join(format!("{name}.json")).vexists() {
             return Some(ImportProblem::NameTaken(name.to_owned()));
         }
         None
@@ -564,7 +565,7 @@ mod tests {
             Some(ImportProblem::ParentMissing("0.20mm Standard @Voron".into()))
         );
         assert!(presets.import_user(orphan, "Чужий").is_err());
-        assert!(!store.dir.path().join("own/process/Чужий.json").exists());
+        assert!(!store.dir.path().join("own/process/Чужий.json").vexists());
 
         let full = json!({"name": "Повний", "print_settings_id": "Повний", "version": "2.3.0.0"});
         assert_eq!(presets.import_problem(full.as_object().unwrap(), "Повний"), Some(ImportProblem::NoParent));

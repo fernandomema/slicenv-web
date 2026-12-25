@@ -7,12 +7,13 @@ use glam::DMat3;
 use quick_xml::{Reader, events::Event};
 use std::{
     collections::{BTreeMap, HashMap},
-    fs::File,
+    
     hash::{Hash, Hasher},
     io::{BufReader, Read, Write},
     path::Path,
     sync::Arc,
 };
+use paths::fs::File;
 use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 const ROOT: &str = "3D/3dmodel.model";
@@ -159,7 +160,7 @@ impl Project {
             mesh: mesh.into(),
             ..Volume::default()
         };
-        volume.set_source_file(&std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned()));
+        volume.set_source_file(&paths::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned()));
         project.objects.push(Object {
             id: 1,
             name,
@@ -1425,7 +1426,7 @@ fn write_archive(path: &Path, entries: BTreeMap<String, Arc<[u8]>>, mode: Archiv
     let mut temp = None;
     for serial in 0..1000 {
         let candidate = parent.join(format!(".project-{}-{serial}.3mf.tmp", std::process::id()));
-        match std::fs::OpenOptions::new()
+        match paths::fs::OpenOptions::new()
             .create_new(true)
             .read(true)
             .write(true)
@@ -1454,11 +1455,11 @@ fn write_archive(path: &Path, entries: BTreeMap<String, Arc<[u8]>>, mode: Archiv
         if mode == ArchiveMode::Durable {
             file.sync_all()?;
         }
-        std::fs::rename(&temp_path, path)?;
+        paths::fs::rename(&temp_path, path)?;
         Ok(())
     })();
     if result.is_err() {
-        let _ = std::fs::remove_file(&temp_path);
+        let _ = paths::fs::remove_file(&temp_path);
     }
     result
 }

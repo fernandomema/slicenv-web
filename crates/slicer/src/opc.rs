@@ -11,6 +11,7 @@
 //! OrcaSlicer тут не потрібні. Результат — ті самі JSON, що лежать у git-тезі випуску:
 //! скаляр — рядок, вектор — масив рядків. Невідома версія формату чи пошкоджений файл —
 //! помилка; тоді профілі беруться з мережі, як раніше.
+use paths::{FsKindExt as _, PathExt as _};
 use anyhow::{Context as _, Result, bail, ensure};
 use serde_json::{Map, Value, json};
 use std::path::Path;
@@ -490,17 +491,17 @@ pub fn decode(data: &[u8], vendor: &str) -> Result<Catalog> {
 pub fn write_json_tree(catalog: &Catalog, stage: &Path) -> Result<usize> {
     let root = stage.join(&catalog.vendor);
     for kind in ["machine", "process", "filament"] {
-        std::fs::create_dir_all(root.join(kind))?;
+        paths::fs::create_dir_all(root.join(kind))?;
     }
     for entry in &catalog.entries {
         let path = root.join(&entry.sub_path);
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
+            paths::fs::create_dir_all(parent)?;
         }
-        std::fs::write(&path, serde_json::to_vec_pretty(&entry.json)?)
+        paths::fs::write(&path, serde_json::to_vec_pretty(&entry.json)?)
             .with_context(|| format!("не записано {}", path.display()))?;
     }
-    std::fs::write(
+    paths::fs::write(
         stage.join(format!("{}.json", catalog.vendor)),
         serde_json::to_vec_pretty(&catalog.index)?,
     )?;
@@ -530,18 +531,18 @@ pub fn import_catalog(
     );
     let root = library.join(family);
     let target = root.join(version);
-    if target.join("catalog.json").is_file() {
+    if target.join("catalog.json").vis_file() {
         return Ok(0);
     }
-    std::fs::create_dir_all(&root)?;
+    paths::fs::create_dir_all(&root)?;
     let scratch = tempfile::Builder::new().prefix(".profiles-").tempdir_in(&root)?;
     let stage = scratch.path().join("catalog");
-    std::fs::create_dir_all(&stage)?;
+    paths::fs::create_dir_all(&stage)?;
     let mut files = 0;
     let mut imported = Vec::new();
     for vendor in vendors {
         let path = package.join(format!("{vendor}.opc"));
-        let data = std::fs::read(&path).with_context(|| format!("немає {}", path.display()))?;
+        let data = paths::fs::read(&path).with_context(|| format!("немає {}", path.display()))?;
         files += write_json_tree(&decode(&data, vendor)?, &stage)?;
         imported.push(*vendor);
     }
@@ -549,7 +550,7 @@ pub fn import_catalog(
         .duration_since(web_time::UNIX_EPOCH)
         .map(|d| d.as_secs().to_string())
         .unwrap_or_default();
-    std::fs::write(
+    paths::fs::write(
         stage.join("catalog.json"),
         serde_json::to_vec_pretty(&json!({
             "family": family,
@@ -562,9 +563,9 @@ pub fn import_catalog(
     )?;
     // Тека версії без catalog.json (обірване завантаження) не є каталогом — прибрати.
     if target.exists() {
-        std::fs::remove_dir_all(&target)?;
+        paths::fs::remove_dir_all(&target)?;
     }
-    std::fs::rename(&stage, &target)?;
+    paths::fs::rename(&stage, &target)?;
     Ok(files)
 }
 
@@ -726,9 +727,9 @@ mod tests {
         let catalog = decode(&sample(), "Test").unwrap();
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(write_json_tree(&catalog, dir.path()).unwrap(), 4);
-        assert!(dir.path().join("Test.json").is_file());
+        assert!(dir.path().join("Test.json").vis_file());
         let saved: Value = serde_json::from_slice(
-            &std::fs::read(dir.path().join("Test/filament/PLA @Printer.json")).unwrap(),
+            &paths::fs::read(dir.path().join("Test/filament/PLA @Printer.json")).unwrap(),
         )
         .unwrap();
         assert_eq!(saved["name"], "PLA @Printer");
@@ -738,21 +739,21 @@ mod tests {
     fn imports_a_package_cache_into_the_library_once() {
         let dir = tempfile::tempdir().unwrap();
         let (package, library) = (dir.path().join("package"), dir.path().join("library"));
-        std::fs::create_dir_all(&package).unwrap();
-        std::fs::write(package.join("Test.opc"), sample()).unwrap();
+        paths::fs::create_dir_all(&package).unwrap();
+        paths::fs::write(package.join("Test.opc"), sample()).unwrap();
         assert_eq!(import_catalog(&package, &library, "orca", "2.5.0", &["Test"]).unwrap(), 4);
         let target = library.join("orca/2.5.0");
         let manifest: Value =
-            serde_json::from_slice(&std::fs::read(target.join("catalog.json")).unwrap()).unwrap();
+            serde_json::from_slice(&paths::fs::read(target.join("catalog.json")).unwrap()).unwrap();
         assert_eq!(manifest["source"], "engine-cache");
         assert_eq!(manifest["vendors"], json!(["Test"]));
-        assert!(target.join("Test/machine/Printer.json").is_file());
+        assert!(target.join("Test/machine/Printer.json").vis_file());
         // Наявний каталог не чіпається; без кешу чи з небезпечною версією — помилка.
         assert_eq!(import_catalog(&package, &library, "orca", "2.5.0", &["Test"]).unwrap(), 0);
         assert!(import_catalog(&package, &library, "orca", "2.6.0", &["Absent"]).is_err());
-        assert!(!library.join("orca/2.6.0").exists());
+        assert!(!library.join("orca/2.6.0").vexists());
         assert!(import_catalog(&package, &library, "orca", "../x", &["Test"]).is_err());
-        let leftovers: Vec<_> = std::fs::read_dir(library.join("orca"))
+        let leftovers: Vec<_> = paths::fs::read_dir(library.join("orca"))
             .unwrap()
             .flatten()
             .map(|e| e.file_name())
@@ -768,7 +769,7 @@ mod tests {
     fn real_cache_matches_the_release_json() {
         let file = std::env::var("SLICENV_OPC_FILE").unwrap();
         let reference = std::path::PathBuf::from(std::env::var("SLICENV_OPC_REFERENCE").unwrap());
-        let catalog = decode(&std::fs::read(file).unwrap(), "BBL").unwrap();
+        let catalog = decode(&paths::fs::read(file).unwrap(), "BBL").unwrap();
         // Числа порівнюються як числа: «0.20» і «0.2» — те саме значення.
         fn norm(v: &Value) -> Value {
             match v {
@@ -791,7 +792,7 @@ mod tests {
         let mut extra_keys = std::collections::BTreeMap::<String, usize>::new();
         for entry in &catalog.entries {
             let path = reference.join("BBL").join(&entry.sub_path);
-            let Ok(data) = std::fs::read(&path) else {
+            let Ok(data) = paths::fs::read(&path) else {
                 missing_files += 1;
                 continue;
             };

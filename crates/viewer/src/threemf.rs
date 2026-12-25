@@ -2,10 +2,11 @@
 use crate::{Mesh, Plate};
 use anyhow::Result;
 use std::{
-    fs::File,
+    
     io::{BufReader, Read},
     path::Path,
 };
+use paths::fs::File;
 use zip::ZipArchive;
 
 const THUMBNAILS: &[&str] = &[

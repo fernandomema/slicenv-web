@@ -1,5 +1,6 @@
 //! Регресійні тести менеджера рушіїв (порт `test_manage_engines.py`): локальні пакети без
 //! мережі, справжній формат AppImage-розпакування через фальшивий рантайм.
+use paths::{FsKindExt as _, PathExt as _};
 use super::*;
 use zip::write::SimpleFileOptions;
 
@@ -17,7 +18,7 @@ fn sandbox() -> Sandbox {
 }
 
 fn zip_package(path: &Path, files: &[(&str, &[u8], u32)]) {
-    let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+    let mut zip = zip::ZipWriter::new(paths::fs::File::create(path).unwrap());
     for (name, data, mode) in files {
         zip.start_file(*name, SimpleFileOptions::default().unix_permissions(*mode)).unwrap();
         zip.write_all(data).unwrap();
@@ -54,7 +55,7 @@ fn install_local(s: &Sandbox, family: &str, version: &str, file: &Path) -> Resul
 
 /// Лише нормальні елементи в теці родини: жодних `.staging`, `.download-`, `.trash`.
 fn leftovers(s: &Sandbox, family: &str) -> Vec<String> {
-    std::fs::read_dir(s.dirs.engines.join(family))
+    paths::fs::read_dir(s.dirs.engines.join(family))
         .into_iter()
         .flatten()
         .flatten()
@@ -182,11 +183,11 @@ fn downloads_only_from_official_release_urls() {
 #[test]
 fn zip_install_registers_without_touching_the_active_engine() {
     let s = sandbox();
-    std::fs::create_dir_all(s.dirs.config.parent().unwrap()).unwrap();
+    paths::fs::create_dir_all(s.dirs.config.parent().unwrap()).unwrap();
     let active = s.root.join("system/bambu-studio");
-    std::fs::create_dir_all(active.parent().unwrap()).unwrap();
-    std::fs::write(&active, b"").unwrap();
-    std::fs::write(
+    paths::fs::create_dir_all(active.parent().unwrap()).unwrap();
+    paths::fs::write(&active, b"").unwrap();
+    paths::fs::write(
         &s.dirs.config,
         serde_json::to_vec(&json!({"active":{"kind":"bambu","path":active},"installed":[{"kind":"bambu","path":active}]})).unwrap(),
     )
@@ -199,7 +200,7 @@ fn zip_install_registers_without_touching_the_active_engine() {
     assert_eq!(manifest["managed"], true);
     assert!(manifest["installed_at"].as_str().unwrap().ends_with("+00:00"));
     assert!(is_executable(&exe));
-    assert!(!target.join("OrcaSlicer.pdb").exists(), "символи налагодження не розпаковуються");
+    assert!(!target.join("OrcaSlicer.pdb").vexists(), "символи налагодження не розпаковуються");
     let config = read_config(&s.dirs.config).unwrap();
     assert_eq!(config["active"]["path"], json!(active));
     let installed = config["installed"].as_array().unwrap();
@@ -241,7 +242,7 @@ fn hostile_names_and_bad_checksums_change_nothing() {
         let result = install(&s.dirs, &package(family, version, asset, sha), Source::Local(&file), &mut reporter, &cancel);
         assert!(result.is_err(), "{family} {version} {asset}");
     }
-    assert!(!s.dirs.engines.join("orca/1.0").exists());
+    assert!(!s.dirs.engines.join("orca/1.0").vexists());
     assert!(leftovers(&s, "orca").is_empty());
     assert!(!s.dirs.config.exists());
 }
@@ -253,8 +254,8 @@ fn zip_traversal_is_rejected_and_leaves_no_staging() {
     zip_package(&file, &[("orca-slicer", b"x", 0o755), ("../../outside.txt", b"pwned", 0o644)]);
     let error = install_local(&s, "orca", "1.0", &file).unwrap_err().to_string();
     assert!(error.contains("небезпечний шлях"), "{error}");
-    assert!(!s.root.join("outside.txt").exists() && !s.dirs.engines.join("outside.txt").exists());
-    assert!(!s.dirs.engines.join("orca/1.0").exists());
+    assert!(!s.root.join("outside.txt").vexists() && !s.dirs.engines.join("outside.txt").vexists());
+    assert!(!s.dirs.engines.join("orca/1.0").vexists());
     assert!(leftovers(&s, "orca").is_empty());
 }
 
@@ -263,7 +264,7 @@ fn zip_traversal_is_rejected_and_leaves_no_staging() {
 fn zip_symlinks_are_rejected() {
     let s = sandbox();
     let file = s.root.join("link.zip");
-    let mut zip = zip::ZipWriter::new(std::fs::File::create(&file).unwrap());
+    let mut zip = zip::ZipWriter::new(paths::fs::File::create(&file).unwrap());
     zip.add_symlink("orca-slicer", "/bin/sh", SimpleFileOptions::default()).unwrap();
     zip.finish().unwrap();
     assert!(install_local(&s, "orca", "1.0", &file).unwrap_err().to_string().contains("символьне посилання"));
@@ -276,7 +277,7 @@ fn zip_symlinks_are_rejected() {
 fn fake_appimage(s: &Sandbox, escape: bool) -> PathBuf {
     let file = s.root.join("OrcaSlicer_Linux_V2.4.2.AppImage");
     let link = if escape { "ln -s /etc squashfs-root/usr/etc-link\n" } else { "" };
-    std::fs::write(
+    paths::fs::write(
         &file,
         format!(
             "#!/bin/sh\n[ \"$1\" = --appimage-extract ] || exit 2\nmkdir -p squashfs-root/usr/bin squashfs-root/resources/profiles\n\
@@ -307,7 +308,7 @@ fn appimage_links_out_of_the_package_are_rejected() {
     let s = sandbox();
     let error = install_local(&s, "orca", "2.4.2", &fake_appimage(&s, true)).unwrap_err().to_string();
     assert!(error.contains("за межі пакета"), "{error}");
-    assert!(!s.dirs.engines.join("orca/2.4.2").exists());
+    assert!(!s.dirs.engines.join("orca/2.4.2").vexists());
     assert!(leftovers(&s, "orca").is_empty());
 }
 
@@ -316,12 +317,12 @@ fn appimage_links_out_of_the_package_are_rejected() {
 fn symlinked_storage_is_refused() {
     let s = sandbox();
     let elsewhere = s.root.join("elsewhere");
-    std::fs::create_dir_all(&elsewhere).unwrap();
-    std::fs::create_dir_all(&s.dirs.engines).unwrap();
+    paths::fs::create_dir_all(&elsewhere).unwrap();
+    paths::fs::create_dir_all(&s.dirs.engines).unwrap();
     std::os::unix::fs::symlink(&elsewhere, s.dirs.engines.join("orca")).unwrap();
     let error = install_local(&s, "orca", "2.4.2", &linux_zip(&s)).unwrap_err().to_string();
     assert!(error.contains("символьне посилання"), "{error}");
-    assert!(std::fs::read_dir(&elsewhere).unwrap().next().is_none());
+    assert!(paths::fs::read_dir(&elsewhere).unwrap().next().is_none());
     assert!(remove(&s.dirs, "orca", "2.4.2").is_err());
 }
 
@@ -338,21 +339,21 @@ fn remove_unregisters_and_refuses_active_or_foreign_directories() {
     write_config(&s.dirs.config, &config).unwrap();
     let error = remove(&s.dirs, "orca", "2.4.2").unwrap_err().to_string();
     assert!(error.contains("активний рушій"), "{error}");
-    assert!(exe.is_file());
+    assert!(exe.vis_file());
 
     let removed = remove(&s.dirs, "orca", "2.4.1").unwrap();
     assert_eq!(removed["was_active"], false);
-    assert!(!s.dirs.engines.join("orca/2.4.1").exists());
+    assert!(!s.dirs.engines.join("orca/2.4.1").vexists());
     let config = read_config(&s.dirs.config).unwrap();
     assert!(!config["installed"].as_array().unwrap().iter().any(|e| e["path"].as_str().unwrap().contains("2.4.1")));
     assert!(leftovers(&s, "orca").is_empty());
 
     // Тека без маніфесту менеджера не видаляється.
     let foreign = s.dirs.engines.join("orca/9.9.9");
-    std::fs::create_dir_all(&foreign).unwrap();
-    std::fs::write(foreign.join("keep.txt"), b"x").unwrap();
+    paths::fs::create_dir_all(&foreign).unwrap();
+    paths::fs::write(foreign.join("keep.txt"), b"x").unwrap();
     assert!(remove(&s.dirs, "orca", "9.9.9").unwrap_err().to_string().contains("не створена менеджером"));
-    assert!(foreign.join("keep.txt").exists());
+    assert!(foreign.join("keep.txt").vexists());
     assert!(remove(&s.dirs, "orca", "0.0.1").unwrap_err().to_string().contains("не встановлено"));
 }
 
@@ -362,12 +363,12 @@ fn listing_skips_malformed_manifests_and_marks_missing_executables() {
     let s = sandbox();
     install_local(&s, "orca", "2.4.2", &linux_zip(&s)).unwrap();
     let broken = s.dirs.engines.join("orca/2.4.0");
-    std::fs::create_dir_all(&broken).unwrap();
-    std::fs::write(broken.join("manifest.json"), b"{not json").unwrap();
+    paths::fs::create_dir_all(&broken).unwrap();
+    paths::fs::write(broken.join("manifest.json"), b"{not json").unwrap();
     let unmanaged = s.dirs.engines.join("orca/2.3.0");
-    std::fs::create_dir_all(&unmanaged).unwrap();
-    std::fs::write(unmanaged.join("manifest.json"), br#"{"managed":false}"#).unwrap();
-    std::fs::remove_file(s.dirs.engines.join("orca/2.4.2/bin/orca-slicer")).unwrap();
+    paths::fs::create_dir_all(&unmanaged).unwrap();
+    paths::fs::write(unmanaged.join("manifest.json"), br#"{"managed":false}"#).unwrap();
+    paths::fs::remove_file(s.dirs.engines.join("orca/2.4.2/bin/orca-slicer")).unwrap();
     let listed = list(&s.dirs).unwrap();
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0]["version"], "2.4.2");
@@ -380,9 +381,9 @@ fn moved_data_directory_heals_the_manifest() {
     let s = sandbox();
     install_local(&s, "orca", "2.4.2", &linux_zip(&s)).unwrap();
     let manifest_path = s.dirs.engines.join("orca/2.4.2/manifest.json");
-    let mut data: Value = serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
+    let mut data: Value = serde_json::from_slice(&paths::fs::read(&manifest_path).unwrap()).unwrap();
     data["executable_path"] = "/old/bambu-lab/engines/orca/2.4.2/bin/orca-slicer".into();
-    std::fs::write(&manifest_path, serde_json::to_vec(&data).unwrap()).unwrap();
+    paths::fs::write(&manifest_path, serde_json::to_vec(&data).unwrap()).unwrap();
     let listed = list(&s.dirs).unwrap();
     assert_eq!(listed[0]["executable_path"], json!(s.dirs.engines.join("orca/2.4.2/bin/orca-slicer")));
     assert_eq!(listed[0]["valid"], true);
@@ -392,16 +393,16 @@ fn moved_data_directory_heals_the_manifest() {
 fn windows_and_mac_executables_are_found_in_their_layouts() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    std::fs::write(root.join("orca-slicer.exe"), b"").unwrap();
+    paths::fs::write(root.join("orca-slicer.exe"), b"").unwrap();
     assert_eq!(find_executable(root, "orca", Os::Windows).unwrap(), root.join("orca-slicer.exe"));
     let nested = root.join("Bambu Studio");
-    std::fs::create_dir_all(&nested).unwrap();
-    std::fs::write(nested.join("bambu-studio.exe"), b"").unwrap();
+    paths::fs::create_dir_all(&nested).unwrap();
+    paths::fs::write(nested.join("bambu-studio.exe"), b"").unwrap();
     assert_eq!(find_executable(root, "bambu", Os::Windows).unwrap(), nested.join("bambu-studio.exe"));
     let macos = root.join("OrcaSlicer.app/Contents/MacOS");
-    std::fs::create_dir_all(&macos).unwrap();
-    std::fs::write(macos.join("OrcaSlicer"), b"").unwrap();
-    std::fs::create_dir_all(root.join("OrcaSlicer.app/Contents/Resources/profiles")).unwrap();
+    paths::fs::create_dir_all(&macos).unwrap();
+    paths::fs::write(macos.join("OrcaSlicer"), b"").unwrap();
+    paths::fs::create_dir_all(root.join("OrcaSlicer.app/Contents/Resources/profiles")).unwrap();
     assert_eq!(find_executable(root, "orca", Os::Mac).unwrap(), macos.join("OrcaSlicer"));
     assert!(profile_dirs(root).contains(&root.join("OrcaSlicer.app/Contents/Resources/profiles")));
     assert!(find_executable(root, "bambu", Os::Mac).is_err());

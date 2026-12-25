@@ -26,9 +26,9 @@ fn main() -> Result<()> {
     for &(kind, name) in A1_PRESETS {
         let values = store.flatten(kind.into(), name)?;
         if let Some(directory) = &fixtures {
-            std::fs::create_dir_all(directory)?;
+            paths::fs::create_dir_all(directory)?;
             let index = A1_PRESETS.iter().position(|p| *p == (kind, name)).unwrap();
-            std::fs::write(
+            paths::fs::write(
                 directory.join(format!("a1-{index}.json")),
                 serde_json::to_vec_pretty(&values)?,
             )?;

@@ -2,6 +2,7 @@
 //! з диска, дзеркало й експорт у STL. Читання файлів відокремлене від зміни проєкту, щоб
 //! його можна було виконувати у фоні.
 
+use paths::{FsKindExt as _, PathExt as _};
 use crate::{
     DAffine3, DMat3, DVec3, IndexedMesh, Instance, InstanceRef, Object, Project, Volume, VolumeKind,
 };
@@ -131,7 +132,7 @@ pub fn read_stl(path: &Path) -> Result<IndexedMesh> {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let file = std::fs::File::open(path).with_context(|| format!("{}", path.display()))?;
+        let file = paths::fs::File::open(path).with_context(|| format!("{}", path.display()))?;
         read_stl_from(&mut std::io::BufReader::new(file)).with_context(|| format!("{}", path.display()))
     }
 }
@@ -248,11 +249,11 @@ pub fn read_model(path: &Path) -> Result<ImportedModel> {
         "stl" | "obj" => Ok(ImportedModel::from_mesh(
             stem(path),
             read_mesh_file(path)?,
-            std::fs::canonicalize(path).ok().as_deref().or(Some(path)),
+            paths::fs::canonicalize(path).ok().as_deref().or(Some(path)),
         )),
         "3mf" => {
             let source = Project::load_3mf(path)?;
-            let origin = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+            let origin = paths::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
             let offsets = source
                 .plates
                 .iter()
@@ -273,7 +274,7 @@ pub fn read_model(path: &Path) -> Result<ImportedModel> {
                     // Уже відомий існуючий STL/OBJ (проєкт Bambu Studio) — первинніший за сам 3MF.
                     let known = volume
                         .reloadable_source()
-                        .filter(|p| extension(p) != "3mf" && p.is_file());
+                        .filter(|p| extension(p) != "3mf" && p.vis_file());
                     if known.is_none() {
                         volume.set_source_3mf(&origin, index, part);
                     }
@@ -495,7 +496,7 @@ impl Project {
             .enumerate()
             .filter_map(|(i, v)| {
                 let path = v.reloadable_source()?;
-                path.is_file().then_some((i, path))
+                path.vis_file().then_some((i, path))
             })
             .collect()
     }
@@ -576,9 +577,9 @@ impl Project {
     /// Файли STL/OBJ теки (без підтек), що збігаються з іменами об’єктів, у нижньому регістрі.
     pub fn scan_replacement_folder(dir: &Path) -> Result<Vec<(String, PathBuf)>> {
         let mut found = Vec::new();
-        for entry in std::fs::read_dir(dir).with_context(|| format!("{}", dir.display()))? {
+        for entry in paths::fs::read_dir(dir).with_context(|| format!("{}", dir.display()))? {
             let path = entry?.path();
-            if path.is_file() && MESH_EXTENSIONS.contains(&extension(&path).as_str()) {
+            if path.vis_file() && MESH_EXTENSIONS.contains(&extension(&path).as_str()) {
                 found.push((stem(&path).to_lowercase(), path));
             }
         }
@@ -685,7 +686,7 @@ impl Project {
         }
         ensure!(!triangles.is_empty(), "немає геометрії для експорту");
         let mut file = std::io::BufWriter::new(
-            std::fs::File::create(path).with_context(|| format!("{}", path.display()))?,
+            paths::fs::File::create(path).with_context(|| format!("{}", path.display()))?,
         );
         stl_io::write_stl(&mut file, triangles.iter())?;
         Ok(triangles.len())

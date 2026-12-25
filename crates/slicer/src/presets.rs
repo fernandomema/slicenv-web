@@ -4,11 +4,12 @@
 //! на шаблони (у т. ч. справжній стартовий G-code A1). Консольний Bambu Studio сам цей
 //! ланцюжок не розгортає, тож ми зливаємо його в один повний JSON.
 
+use paths::{FsKindExt as _, PathExt as _};
 use std::{
     collections::{HashMap, HashSet},
-    fs,
     path::{Path, PathBuf},
 };
+use paths::fs;
 
 use anyhow::{Context as _, Result, bail};
 use serde_json::{Map, Value};
@@ -332,7 +333,7 @@ fn installed_resource_dirs() -> Vec<PathBuf> {
             out.push(PathBuf::from(dir));
         }
     }
-    out.retain(|p| p.is_dir());
+    out.retain(|p| p.vis_dir());
     out
 }
 
@@ -358,10 +359,10 @@ fn resolve_catalog(
 /// A cover-image directory or private vendor cache is not a JSON catalog.
 fn valid_json_tree(root: &Path, vendor: &str) -> bool {
     [root.to_owned(), root.join("system")].iter().any(|p| {
-        p.join(format!("{vendor}.json")).is_file()
+        p.join(format!("{vendor}.json")).vis_file()
             && Kind::ALL
                 .iter()
-                .all(|kind| p.join(vendor).join(kind.dir()).is_dir())
+                .all(|kind| p.join(vendor).join(kind.dir()).vis_dir())
     })
 }
 
@@ -497,7 +498,7 @@ impl PresetStore {
         let root = resolve().or_else(|| {
             let package = package_candidates
                 .iter()
-                .find(|p| p.join("BBL.opc").is_file())?;
+                .find(|p| p.join("BBL.opc").vis_file())?;
             match crate::opc::import_catalog(
                 package,
                 &Self::library_root(),
@@ -517,13 +518,13 @@ impl PresetStore {
             version,
             opc_only: package_candidates
                 .iter()
-                .any(|p| p.join("BBL.opc").is_file()),
+                .any(|p| p.join("BBL.opc").vis_file()),
         })?;
         let mut store = Self::open_with_own_root(&root, &own)?;
         store.engine_kind = Some(kind);
         store.resources = package_candidates
             .iter()
-            .filter(|p| p.is_dir())
+            .filter(|p| p.vis_dir())
             .filter_map(|p| p.parent().map(Path::to_path_buf))
             .collect();
         Ok(store)
@@ -561,7 +562,7 @@ impl PresetStore {
         let primary = ["BambuStudio", "BambuStudioBeta", "OrcaSlicer"]
             .iter()
             .map(|app| config.join(app))
-            .find(|root| root.join("system/BBL").is_dir())
+            .find(|root| root.join("system/BBL").vis_dir())
             .unwrap_or_else(Self::default_root);
         // Keep one coherent upstream tree: merging same-named base templates from
         // different slicers can silently change a child printer's start G-code.
@@ -577,7 +578,7 @@ impl PresetStore {
 
     /// Версія системних профілів (`system/BBL.json`) — нею позначаються збережені дельти.
     pub fn profile_version(&self) -> Option<String> {
-        read_json(&if self.root.join("system/BBL.json").is_file() {
+        read_json(&if self.root.join("system/BBL.json").vis_file() {
             self.root.join("system/BBL.json")
         } else {
             self.root.join("BBL.json")
@@ -631,12 +632,12 @@ impl PresetStore {
     /// Open an upstream catalog and an application-owned preset directory. Mutations
     /// are restricted to `own_root`; this is public to support isolated app profiles.
     pub fn open_with_own_root(root: &Path, own_root: &Path) -> Result<Self> {
-        let system = if root.join("system/BBL").is_dir() {
+        let system = if root.join("system/BBL").vis_dir() {
             root.join("system/BBL")
         } else {
             root.join("BBL")
         };
-        if !system.is_dir() {
+        if !system.vis_dir() {
             bail!("немає каталогу профілів BBL у {}", system.display());
         }
         let mut store = Self {
@@ -682,7 +683,7 @@ impl PresetStore {
         }
         let directory = source.parent().context("preset has no parent directory")?;
         let source_info = source.with_extension("info");
-        if source_info.exists() && !source_info.is_file() {
+        if source_info.exists() && !source_info.vis_file() {
             bail!("preset sidecar is not a regular file");
         }
         let dest = directory.join(format!("{new}.json"));
@@ -766,7 +767,7 @@ impl PresetStore {
         }
         let path = info.path.clone();
         let sidecar = path.with_extension("info");
-        if sidecar.exists() && !sidecar.is_file() {
+        if sidecar.exists() && !sidecar.vis_file() {
             bail!("preset sidecar is not a regular file");
         }
         let directory = path.parent().context("preset has no parent directory")?;
@@ -794,7 +795,7 @@ impl PresetStore {
     }
 
     fn scan_root(&mut self, root: &Path) {
-        let system = if root.join("system/BBL").is_dir() {
+        let system = if root.join("system/BBL").vis_dir() {
             root.join("system/BBL")
         } else {
             root.join("BBL")
@@ -804,7 +805,7 @@ impl PresetStore {
             .into_iter()
             .flatten()
             .flatten()
-            .filter(|v| v.path().is_dir() && base.join(v.file_name()).with_extension("json").is_file())
+            .filter(|v| v.path().vis_dir() && base.join(v.file_name()).with_extension("json").vis_file())
             .filter_map(|v| v.file_name().into_string().ok())
             .collect();
         // BBL, потім бібліотека філаментів Orca, далі решта за абеткою: порядок визначає,
@@ -961,7 +962,7 @@ impl PresetStore {
         if model.contains(['/', '\\']) || model == "." || model == ".." {
             return None;
         }
-        let base = if self.root.join("system/BBL").is_dir() {
+        let base = if self.root.join("system/BBL").vis_dir() {
             self.root.join("system")
         } else {
             self.root.clone()
@@ -991,12 +992,12 @@ impl PresetStore {
         // Каталог профілів буває копією без картинок — тоді з `resources` встановлених рушіїв.
         std::iter::once(self.vendor_base().join(vendor).join(&file))
             .chain(installed.iter().map(|dir| dir.join("profiles").join(vendor).join(&file)))
-            .find(|path| path.is_file())
+            .find(|path| path.vis_file())
     }
 
     /// Тека з теками вендорів: `<root>/system` у конфігу рушія або сам `<root>`.
     fn vendor_base(&self) -> PathBuf {
-        if self.root.join("system/BBL").is_dir() { self.root.join("system") } else { self.root.clone() }
+        if self.root.join("system/BBL").vis_dir() { self.root.join("system") } else { self.root.clone() }
     }
 
     /// `printer_model` і `printer_variant` профілю принтера: власні ключі або найближчі в
@@ -1064,7 +1065,7 @@ impl PresetStore {
             .collect();
         dirs.iter()
             .flat_map(|dir| bed_image_files(bed_type).iter().map(move |file| dir.join("images").join(file)))
-            .find(|p| p.is_file())
+            .find(|p| p.vis_file())
     }
 
     /// Моделі принтерів каталогу, згруповані з їхніми профілями. Читає файли — викликати
@@ -1218,7 +1219,7 @@ impl PresetStore {
         if model.contains(['/', '\\']) || model == "." || model == ".." {
             return None;
         }
-        let base = if self.root.join("system/BBL").is_dir() {
+        let base = if self.root.join("system/BBL").vis_dir() {
             self.root.join("system")
         } else {
             self.root.clone()
@@ -1247,12 +1248,12 @@ impl PresetStore {
             vendor_dirs
                 .iter()
                 .map(|d| d.join(name))
-                .find(|p| p.is_file())
+                .find(|p| p.vis_file())
         };
         let images = resources
             .iter()
             .map(|p| p.join("images"))
-            .find(|p| p.join("bbl_bed_pte_left.svg").is_file());
+            .find(|p| p.join("bbl_bed_pte_left.svg").vis_file());
         Some(BedResources {
             vendor,
             model: file("bed_model"),
@@ -1474,7 +1475,7 @@ fn scan(
     let Ok(read) = fs::read_dir(dir) else { return };
     for entry in read.flatten() {
         let path = entry.path();
-        if path.is_dir() {
+        if path.vis_dir() {
             if path
                 .file_name()
                 .is_some_and(|n| n.to_string_lossy().starts_with('.'))
@@ -2149,12 +2150,12 @@ mod tests {
             fs::read_to_string(dir.join("New.info")).unwrap(),
             "user_id = test\n"
         );
-        assert!(dir.join("Old.json").exists() == false);
+        assert!(dir.join("Old.json").vexists() == false);
         assert!(store.get(Kind::Process, "New").unwrap().own);
         store.delete_user(Kind::Process, "New").unwrap();
-        assert!(!dir.join("New.json").exists());
-        assert!(!dir.join("New.info").exists());
-        assert!(f.0.join("system/BBL/process/parent.json").exists());
+        assert!(!dir.join("New.json").vexists());
+        assert!(!dir.join("New.info").vexists());
+        assert!(f.0.join("system/BBL/process/parent.json").vexists());
     }
 
     #[test]
@@ -2187,7 +2188,7 @@ mod tests {
         );
         assert!(store.delete_user(Kind::Process, "System").is_err());
         assert!(parent.exists() && child.exists());
-        assert!(f.0.join("system/BBL/process/System.json").exists());
+        assert!(f.0.join("system/BBL/process/System.json").vexists());
     }
 
     #[test]
@@ -2200,9 +2201,9 @@ mod tests {
         let mut store = f.open_with_own(&own);
         assert!(store.rename_user(Kind::Process, "Bad", "Good").is_err());
         assert!(store.delete_user(Kind::Process, "Bad").is_err());
-        assert!(dir.join("Bad.json").is_file());
-        assert!(dir.join("Bad.info").is_dir());
-        assert!(!dir.join("Good.json").exists());
+        assert!(dir.join("Bad.json").vis_file());
+        assert!(dir.join("Bad.info").vis_dir());
+        assert!(!dir.join("Good.json").vexists());
     }
 }
 

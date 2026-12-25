@@ -1,3 +1,4 @@
+use paths::{FsKindExt as _, PathExt as _};
 use std::{
     hash::{Hash, Hasher},
     path::{Path, PathBuf},
@@ -178,7 +179,7 @@ pub fn thumbnail_cache_dir() -> PathBuf {
 
 /// Шлях до файлу кешу для моделі (хеш від шляху, розміру та часу модифікації).
 pub fn thumbnail_cache_path(path: &Path) -> Option<PathBuf> {
-    let meta = std::fs::metadata(path).ok()?;
+    let meta = paths::fs::metadata(path).ok()?;
     let modified = meta
         .modified()
         .ok()
@@ -207,8 +208,8 @@ pub fn thumbnail_cache_path(path: &Path) -> Option<PathBuf> {
 /// Швидке читання прев'ю без 3D-рендеру: сусідній `<імʼя>.png`, вбудоване в 3MF або збережений диск-кеш.
 pub fn thumbnail_cached(path: &Path) -> Option<Vec<u8>> {
     let neighbor = path.with_extension("png");
-    if neighbor.is_file()
-        && let Ok(bytes) = std::fs::read(&neighbor)
+    if neighbor.vis_file()
+        && let Ok(bytes) = paths::fs::read(&neighbor)
     {
         return Some(bytes);
     }
@@ -218,8 +219,8 @@ pub fn thumbnail_cached(path: &Path) -> Option<Vec<u8>> {
         return Some(bytes);
     }
     if let Some(cache_path) = thumbnail_cache_path(path)
-        && cache_path.is_file()
-        && let Ok(bytes) = std::fs::read(&cache_path)
+        && cache_path.vis_file()
+        && let Ok(bytes) = paths::fs::read(&cache_path)
     {
         return Some(bytes);
     }
@@ -252,9 +253,9 @@ pub fn thumbnail(path: &Path) -> Option<Vec<u8>> {
 
     if let Some(cache_path) = thumbnail_cache_path(path) {
         if let Some(parent) = cache_path.parent() {
-            let _ = std::fs::create_dir_all(parent);
+            let _ = paths::fs::create_dir_all(parent);
         }
-        let _ = std::fs::write(&cache_path, &png);
+        let _ = paths::fs::write(&cache_path, &png);
     }
 
     Some(png)

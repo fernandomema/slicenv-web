@@ -6,6 +6,7 @@
 //! з дерева. Каталог з’являється атомарно (`<library>/<family>/<version>`), як у
 //! `manage_engines.py install_profiles`, тож `PresetStore` знаходить його без змін.
 //! Тека рушія користувача не змінюється.
+use paths::{FsKindExt as _, PathExt as _};
 use anyhow::{Context as _, Result, bail, ensure};
 use cloud::http::{Request, Transport as _};
 use serde_json::Value;
@@ -202,14 +203,14 @@ pub(crate) fn fetch(
     let blobs = blobs(&tree, &vendors)?;
 
     let root = slicer::PresetStore::library_root().join(kind.name());
-    std::fs::create_dir_all(&root)?;
+    paths::fs::create_dir_all(&root)?;
     let scratch = tempfile::Builder::new().prefix(".profiles-").tempdir_in(&root)?;
     let stage = scratch.path().join("catalog");
-    std::fs::create_dir_all(&stage)?;
+    paths::fs::create_dir_all(&stage)?;
     download(repo, &tag, &blobs, &stage, progress, cancel)?;
 
     for blob in &blobs {
-        let data = std::fs::read(stage.join(&blob.relative))
+        let data = paths::fs::read(stage.join(&blob.relative))
             .with_context(|| format!("не завантажено {}", blob.relative))?;
         ensure!(
             git_sha1(&data) == blob.sha,
@@ -221,7 +222,7 @@ pub(crate) fn fetch(
     }
     for vendor in &vendors {
         for dir in ["machine", "process", "filament"] {
-            std::fs::create_dir_all(stage.join(vendor).join(dir))?;
+            paths::fs::create_dir_all(stage.join(vendor).join(dir))?;
         }
     }
     let manifest = serde_json::json!({
@@ -232,7 +233,7 @@ pub(crate) fn fetch(
         "fetched_at": chrono_now(),
         "vendors": vendors,
     });
-    std::fs::write(
+    paths::fs::write(
         stage.join("catalog.json"),
         serde_json::to_vec_pretty(&manifest)?,
     )?;
@@ -259,16 +260,16 @@ fn publish(stage: &Path, target: &Path) -> Result<()> {
         chrono_now()
     ));
     if target.exists() {
-        std::fs::rename(target, &backup)?;
+        paths::fs::rename(target, &backup)?;
     }
-    if let Err(e) = std::fs::rename(stage, target) {
+    if let Err(e) = paths::fs::rename(stage, target) {
         if backup.exists() {
-            std::fs::rename(&backup, target).ok();
+            paths::fs::rename(&backup, target).ok();
         }
         return Err(e.into());
     }
     if backup.exists() {
-        std::fs::remove_dir_all(&backup).ok();
+        paths::fs::remove_dir_all(&backup).ok();
     }
     Ok(())
 }
@@ -530,7 +531,7 @@ mod tests {
         assert_eq!(last.0, last.1);
         assert!(steps > 100, "лічильник має рухатися під час завантаження: {steps}");
         let root = slicer::PresetStore::library_root().join("orca").join("2.5.0");
-        assert!(root.join("BBL.json").is_file());
-        assert!(root.join("catalog.json").is_file());
+        assert!(root.join("BBL.json").vis_file());
+        assert!(root.join("catalog.json").vis_file());
     }
 }

@@ -6,6 +6,7 @@
 //! пресетів: дельта з `inherits` і `from: User` плюс `.info` у теці власних профілів Slicenv
 //! (`EditablePreset::save_user`). Тож профіль бачать список принтера, «Мої принтери» й рушій.
 
+use paths::{FsKindExt as _, PathExt as _};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use anyhow::{Context as _, Result, bail};
@@ -452,9 +453,9 @@ mod tests {
     fn store() -> (tempfile::TempDir, PresetStore) {
         let dir = tempfile::tempdir().unwrap();
         let machine = dir.path().join("system/BBL/machine");
-        std::fs::create_dir_all(&machine).unwrap();
+        paths::fs::create_dir_all(&machine).unwrap();
         let write = |name: &str, value: Value| {
-            std::fs::write(machine.join(format!("{name}.json")), value.to_string()).unwrap();
+            paths::fs::write(machine.join(format!("{name}.json")), value.to_string()).unwrap();
         };
         write(
             "fdm_bbl_3dp_001_common",
@@ -499,7 +500,7 @@ mod tests {
         let (_dir, store) = store();
         let schema = Schema::load().unwrap();
         let path = create(&schema, &store, &spec("My A1 big")).unwrap();
-        let json: Map<String, Value> = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let json: Map<String, Value> = serde_json::from_slice(&paths::fs::read(&path).unwrap()).unwrap();
         assert_eq!(json["inherits"], "Bambu Lab A1 0.4 nozzle");
         assert_eq!(json["from"], "User");
         assert_eq!(json["name"], "My A1 big");
@@ -508,7 +509,7 @@ mod tests {
         assert_eq!(json["printable_height"], "180");
         assert_eq!(json["nozzle_diameter"], json!(["0.6"]));
         assert!(!json.contains_key("machine_start_gcode"), "G-code успадковується");
-        assert!(path.with_extension("info").is_file());
+        assert!(path.with_extension("info").vis_file());
 
         let store = store.reload().unwrap();
         let info = store.get(Kind::Machine, "My A1 big").unwrap();
@@ -531,7 +532,7 @@ mod tests {
         let schema = Schema::load().unwrap();
         let same = PrinterSpec { width: 256., depth: 256., height: 256., nozzle: 0.4, ..spec("Same") };
         let path = create(&schema, &store, &same).unwrap();
-        let json: Map<String, Value> = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let json: Map<String, Value> = serde_json::from_slice(&paths::fs::read(&path).unwrap()).unwrap();
         for key in ["printable_area", "printable_height", "nozzle_diameter"] {
             assert!(!json.contains_key(key), "{key}");
         }
@@ -550,7 +551,7 @@ mod tests {
         ] {
             assert!(validate(&store, &bad).is_err(), "{bad:?}");
         }
-        assert!(!dir.path().join("own/machine").exists());
+        assert!(!dir.path().join("own/machine").vexists());
         assert_eq!(suggested_name(&store, "Bambu Lab A1 0.4 nozzle"), "Bambu Lab A1 0.4 nozzle (мій)");
     }
 }

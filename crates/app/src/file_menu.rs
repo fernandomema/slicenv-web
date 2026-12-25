@@ -519,18 +519,18 @@ mod untitled_tests {
     #[test]
     fn untitled_name_skips_existing_files() {
         let dir = std::env::temp_dir().join(format!("slicenv-untitled-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        paths::fs::create_dir_all(&dir).unwrap();
         assert_eq!(super::untitled_path(&dir, "Без назви"), dir.join("Без назви.3mf"));
-        std::fs::write(dir.join("Без назви.3mf"), b"").unwrap();
+        paths::fs::write(dir.join("Без назви.3mf"), b"").unwrap();
         assert_eq!(super::untitled_path(&dir, "Без назви"), dir.join("Без назви 2.3mf"));
-        std::fs::remove_dir_all(&dir).unwrap();
+        paths::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Порожній проєкт з «Нового проєкту» зберігається в 3MF і відкривається з тією самою пластиною.
     #[test]
     fn empty_project_round_trips_through_3mf() {
         let dir = std::env::temp_dir().join(format!("slicenv-empty-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        paths::fs::create_dir_all(&dir).unwrap();
         let mut project = project::Project::default();
         project.add_plate("").unwrap();
         assert_eq!(crate::objects::plates_of(&project).unwrap().len(), 1);
@@ -539,6 +539,6 @@ mod untitled_tests {
         let (loaded, plates) = crate::objects::load_project(&path).unwrap();
         assert!(loaded.objects.is_empty());
         assert_eq!(plates.len(), 1);
-        std::fs::remove_dir_all(&dir).unwrap();
+        paths::fs::remove_dir_all(&dir).unwrap();
     }
 }

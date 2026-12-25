@@ -1,17 +1,68 @@
 //! Product-owned environment compatibility and one-time XDG directory migration.
 pub mod vfs;
 
-/// `std::fs::read_to_string` natively, the in-memory file system in the browser.
+/// `std::fs` natively; the in-memory file system in the browser. Call sites use `paths::fs`.
+#[cfg(not(target_arch = "wasm32"))]
+pub use std::fs;
+#[cfg(target_arch = "wasm32")]
+pub use vfs as fs;
+
 pub fn fs_read_to_string(path: impl AsRef<Path>) -> io::Result<String> {
-    #[cfg(target_arch = "wasm32")]
-    return vfs::read_to_string(path);
-    #[cfg(not(target_arch = "wasm32"))]
     fs::read_to_string(path)
+}
+
+/// `is_file`/`is_dir` of `Metadata`/`FileType`, renamed to match [`PathExt`] after the mass edit.
+pub trait FsKindExt {
+    fn vis_file(&self) -> bool;
+    fn vis_dir(&self) -> bool;
+}
+impl FsKindExt for fs::Metadata {
+    fn vis_file(&self) -> bool {
+        self.is_file()
+    }
+    fn vis_dir(&self) -> bool {
+        self.is_dir()
+    }
+}
+impl FsKindExt for fs::FileType {
+    fn vis_file(&self) -> bool {
+        self.is_file()
+    }
+    fn vis_dir(&self) -> bool {
+        self.is_dir()
+    }
+}
+
+/// `Path::exists/is_file/is_dir` ask the OS, which is empty in the browser; these ask [`fs`].
+pub trait PathExt {
+    fn vexists(&self) -> bool;
+    fn vis_file(&self) -> bool;
+    fn vis_dir(&self) -> bool;
+}
+impl<T: AsRef<Path> + ?Sized> PathExt for T {
+    fn vexists(&self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        return vfs::exists(self.as_ref());
+        #[cfg(not(target_arch = "wasm32"))]
+        self.as_ref().exists()
+    }
+    fn vis_file(&self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        return vfs::is_file(self.as_ref());
+        #[cfg(not(target_arch = "wasm32"))]
+        self.as_ref().is_file()
+    }
+    fn vis_dir(&self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        return vfs::is_dir(self.as_ref());
+        #[cfg(not(target_arch = "wasm32"))]
+        self.as_ref().is_dir()
+    }
 }
 
 use std::{
     ffi::OsString,
-    fs, io,
+    io,
     path::{Path, PathBuf},
 };
 
@@ -52,7 +103,7 @@ pub fn migrate_xdg() {
 }
 
 pub fn migrate_dir(old: &Path, new: &Path) -> io::Result<bool> {
-    migrate_with(old, new, |old, new| fs::rename(old, new))
+    migrate_with(old, new, |old, new| std::fs::rename(old, new))
 }
 
 fn migrate_with(
@@ -60,7 +111,7 @@ fn migrate_with(
     new: &Path,
     rename: impl FnOnce(&Path, &Path) -> io::Result<()>,
 ) -> io::Result<bool> {
-    if fs::symlink_metadata(new).is_ok() || !old.try_exists()? {
+    if std::fs::symlink_metadata(new).is_ok() || !old.try_exists()? {
         return Ok(false);
     }
     match rename(old, new) {
@@ -76,11 +127,11 @@ fn migrate_with(
                 )?;
             let copied = staging.path().join("data");
             copy_tree(old, &copied)?;
-            if fs::symlink_metadata(new).is_ok() {
+            if std::fs::symlink_metadata(new).is_ok() {
                 return Ok(false);
             }
-            fs::rename(&copied, new)?;
-            fs::remove_dir_all(old)?;
+            std::fs::rename(&copied, new)?;
+            std::fs::remove_dir_all(old)?;
             Ok(true)
         }
         Err(error) => Err(error),
@@ -88,18 +139,18 @@ fn migrate_with(
 }
 
 fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
-    let metadata = fs::symlink_metadata(from)?;
+    let metadata = std::fs::symlink_metadata(from)?;
     if metadata.file_type().is_symlink() {
-        fs_mode::symlink(&fs::read_link(from)?, to)
+        fs_mode::symlink(&std::fs::read_link(from)?, to)
     } else if metadata.is_dir() {
-        fs::create_dir(to)?;
-        for entry in fs::read_dir(from)? {
+        std::fs::create_dir(to)?;
+        for entry in std::fs::read_dir(from)? {
             let entry = entry?;
             copy_tree(&entry.path(), &to.join(entry.file_name()))?;
         }
-        fs::set_permissions(to, metadata.permissions())
+        std::fs::set_permissions(to, metadata.permissions())
     } else if metadata.is_file() {
-        fs::copy(from, to).map(|_| ())
+        std::fs::copy(from, to).map(|_| ())
     } else {
         Err(io::Error::other("unsupported entry in legacy directory"))
     }

@@ -2088,7 +2088,7 @@ fn attach_thumbnails(
     // кольором філаменту), інакше з вхідного проєкту.
     let colour_of = |path: &std::path::Path| {
         use std::io::Read as _;
-        let mut zip = zip::ZipArchive::new(std::fs::File::open(path).ok()?).ok()?;
+        let mut zip = zip::ZipArchive::new(paths::fs::File::open(path).ok()?).ok()?;
         let mut text = String::new();
         zip.by_name("Metadata/project_settings.config").ok()?.read_to_string(&mut text).ok()?;
         let json: serde_json::Value = serde_json::from_str(&text).ok()?;
@@ -2155,7 +2155,7 @@ mod package_tests {
         if slicer::is_slicenv_package(&out.gcode_3mf) {
             super::attach_thumbnails(&input, &out.gcode_3mf, plate, "Textured PEI Plate").unwrap();
         }
-        let mut zip = zip::ZipArchive::new(std::fs::File::open(&out.gcode_3mf).unwrap()).unwrap();
+        let mut zip = zip::ZipArchive::new(paths::fs::File::open(&out.gcode_3mf).unwrap()).unwrap();
         let names: Vec<String> = zip.file_names().map(|n| n.unwrap().into_owned()).collect();
         println!("{names:#?}");
         for name in [format!("Metadata/plate_{plate}.png"), format!("Metadata/plate_{plate}.gcode"), "Metadata/slice_info.config".into()] {
@@ -2165,7 +2165,7 @@ mod package_tests {
         zip.by_name("Metadata/slice_info.config").unwrap().read_to_string(&mut info).unwrap();
         println!("{info}");
         if let Some(target) = std::env::var_os("SLICENV_TEST_OUT") {
-            std::fs::copy(&out.gcode_3mf, target).unwrap();
+            paths::fs::copy(&out.gcode_3mf, target).unwrap();
         }
     }
 }

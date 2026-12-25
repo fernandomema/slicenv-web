@@ -8,6 +8,7 @@
 //! `Http::url_encode`). Slicenv лише відкриває посилання; друк запускає користувач у Connect.
 //! Інших параметрів схема не має: вирівнювання столу, калібрування потоку й вібрацій,
 //! таймлапс і вибір принтера задаються в самому Connect, тож діалог друку їх не показує.
+use paths::{FsKindExt as _, PathExt as _};
 use std::path::{Path, PathBuf};
 
 /// Сторінка Bambu Connect з посиланнями на завантаження (bambulab.com відкидає ботів, вікі — ні).
@@ -60,7 +61,7 @@ pub fn installed() -> bool {
             };
             if out.status.success()
                 && let Some(exe) = command_exe(&String::from_utf8_lossy(&out.stdout))
-                && exe.is_file()
+                && exe.vis_file()
             {
                 return true;
             }
@@ -76,7 +77,7 @@ pub fn installed() -> bool {
             home.join("Applications/Bambu Connect.app"),
         ]
         .iter()
-        .any(|p| p.is_dir())
+        .any(|p| p.vis_dir())
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
@@ -113,8 +114,8 @@ fn handoff_dir() -> PathBuf {
 /// Копіює нарізаний файл у теку передачі й повертає `bambu-connect://` посилання.
 pub fn prepare(gcode_3mf: &Path, name: &str) -> anyhow::Result<(PathBuf, String)> {
     let dir = handoff_dir();
-    std::fs::create_dir_all(&dir)?;
-    if let Ok(entries) = std::fs::read_dir(&dir) {
+    paths::fs::create_dir_all(&dir)?;
+    if let Ok(entries) = paths::fs::read_dir(&dir) {
         let max_age = std::time::Duration::from_secs(3 * 24 * 3600);
         for entry in entries.flatten() {
             let old = entry
@@ -124,7 +125,7 @@ pub fn prepare(gcode_3mf: &Path, name: &str) -> anyhow::Result<(PathBuf, String)
                 .and_then(|t| t.elapsed().ok())
                 .is_some_and(|age| age > max_age);
             if old && entry.file_name().to_string_lossy().ends_with(".gcode.3mf") {
-                std::fs::remove_file(entry.path()).ok();
+                paths::fs::remove_file(entry.path()).ok();
             }
         }
     }
@@ -133,7 +134,7 @@ pub fn prepare(gcode_3mf: &Path, name: &str) -> anyhow::Result<(PathBuf, String)
         .map(|c| if r#"\/:*?"<>|"#.contains(c) { '_' } else { c })
         .collect();
     let target = dir.join(format!("{file_name}.gcode.3mf"));
-    std::fs::copy(gcode_3mf, &target)?;
+    paths::fs::copy(gcode_3mf, &target)?;
     let url = import_url(&target, name);
     Ok((target, url))
 }

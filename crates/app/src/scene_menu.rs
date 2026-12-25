@@ -2,6 +2,7 @@
 //! OrcaSlicer: на порожньому місці — меню столу, на об’єкті — меню об’єкта. Тут же дії
 //! мультивибору (вибрати все, видалити, розкласти) і додавання / заміна / перезавантаження моделей.
 
+use paths::{FsKindExt as _, PathExt as _};
 use std::path::PathBuf;
 
 use gpui::{AnyElement, Context, PathPromptOptions, Pixels, Point, Window};
@@ -771,7 +772,7 @@ impl Workspace {
         volumes
             .into_iter()
             .filter_map(|v| v.source_file())
-            .find(|p| p.is_file())
+            .find(|p| p.vis_file())
     }
 
     /// «Редагувати в SolidCraft»: відкриває `.sc` поруч або сам файл-джерело окремим процесом

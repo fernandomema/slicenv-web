@@ -7,10 +7,10 @@
 //! і сам переводить легасі «1» у 0 («успадкувати»). Тому 1 — правильне значення для будь-якої
 //! версії Orca, а для Bambu Studio нічого не змінюємо.
 use std::{
-    fs,
     io::Write as _,
     path::{Path, PathBuf},
 };
+use paths::fs;
 
 use anyhow::{Context as _, Result};
 use serde_json::{Map, Value};

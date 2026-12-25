@@ -1,11 +1,12 @@
+use paths::{FsKindExt as _, PathExt as _};
 use std::{
     collections::BTreeSet,
-    env, fs,
-    io::{Read, Seek},
+    env, io::{Read, Seek},
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
     time::Duration,
 };
+use paths::fs;
 
 use anyhow::{Context as _, Result, bail};
 
@@ -152,7 +153,7 @@ impl Engine {
     pub fn discover(kind: EngineKind) -> Result<Self> {
         if let Some(path) = env::var_os(kind.env_var()) {
             let path = PathBuf::from(path);
-            if path.is_file() {
+            if path.vis_file() {
                 return Ok(Self { kind, path });
             }
             bail!(
@@ -168,7 +169,7 @@ impl Engine {
             .into_iter()
             .flat_map(|dir| kind.binaries().iter().map(move |name| dir.join(name)))
             .chain(kind.installed())
-            .find(|p| p.is_file())
+            .find(|p| p.vis_file())
         {
             return Ok(Self { kind, path });
         }
@@ -202,7 +203,7 @@ impl Engine {
             .ok()
             .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
             .and_then(|config| Self::decode(&config["active"]))
-            .filter(|e| e.path.is_file())
+            .filter(|e| e.path.vis_file())
         {
             return Ok(saved);
         }
@@ -256,7 +257,7 @@ impl Engine {
                 if data["managed"] == true
                     && data["family"] == kind.name()
                     && let Some(exe) = data["executable_path"].as_str().map(PathBuf::from)
-                    && exe.is_file()
+                    && exe.vis_file()
                     && exe.starts_with(&entry)
                 {
                     out.push(Self { kind, path: exe });
@@ -296,7 +297,7 @@ impl Engine {
         #[cfg(windows)]
         if self.kind == EngineKind::Orca
             && let Some(dir) = binary.parent()
-            && dir.join("OrcaSlicer.dll").is_file()
+            && dir.join("OrcaSlicer.dll").vis_file()
         {
             let facts = dll_facts(&dir.join("OrcaSlicer.dll"));
             let version = windows_uninstall_version(self)
@@ -449,7 +450,7 @@ pub(crate) fn engine_command(binary: &Path) -> Command {
     let mut command = paths::host::command(binary);
     if cfg!(target_os = "linux")
         && env::var_os("ZINK_DISABLE_OVERRIDE").is_none()
-        && !Path::new("/proc/driver/nvidia").exists()
+        && !Path::new("/proc/driver/nvidia").vexists()
     {
         command.env("ZINK_DISABLE_OVERRIDE", "1");
     }

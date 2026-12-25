@@ -39,7 +39,7 @@ fn valid_code(code: &str) -> bool {
 }
 fn read_pack(code: &str) -> anyhow::Result<HashMap<String, String>> {
     anyhow::ensure!(valid_code(code), "Invalid language code");
-    Ok(serde_json::from_slice(&std::fs::read(
+    Ok(serde_json::from_slice(&paths::fs::read(
         pack_root().join(format!("{code}.json")),
     )?)?)
 }
@@ -91,7 +91,7 @@ pub fn languages() -> Vec<(String, String)> {
         ("uk".into(), "Українська".into()),
         ("en".into(), "English".into()),
     ];
-    if let Ok(entries) = std::fs::read_dir(pack_root()) {
+    if let Ok(entries) = paths::fs::read_dir(pack_root()) {
         for entry in entries.flatten() {
             let path = entry.path();
             if path.extension().is_none_or(|v| v != "json") {

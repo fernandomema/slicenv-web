@@ -290,7 +290,7 @@ impl Workspace {
                 .map_err(anyhow::Error::from)
                 .and_then(|mut bytes| {
                     bytes.push(b'\n');
-                    std::fs::write(&target, bytes).map_err(anyhow::Error::from)
+                    paths::fs::write(&target, bytes).map_err(anyhow::Error::from)
                 });
             this.update_in(cx, |this, _, cx| match result {
                 Ok(()) => this.toast(
@@ -446,7 +446,7 @@ impl Workspace {
 }
 
 fn read_preset_file(path: &Path) -> anyhow::Result<Map<String, Value>> {
-    let text = std::fs::read_to_string(path)
+    let text = paths::fs::read_to_string(path)
         .with_context(|| crate::tr_format!("Не читається {}", crate::shorten_home(path)))?;
     let value: Value = serde_json::from_str(&text).context(crate::i18n::tr("Файл не є JSON"))?;
     match value {
@@ -702,10 +702,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         for kind in ["machine", "process", "filament"] {
-            std::fs::create_dir_all(root.join("system/BBL").join(kind)).unwrap();
+            paths::fs::create_dir_all(root.join("system/BBL").join(kind)).unwrap();
         }
-        std::fs::write(root.join("system/BBL.json"), r#"{"name":"BBL","version":"02.01.00.01"}"#).unwrap();
-        std::fs::write(
+        paths::fs::write(root.join("system/BBL.json"), r#"{"name":"BBL","version":"02.01.00.01"}"#).unwrap();
+        paths::fs::write(
             root.join("system/BBL/process/0.20mm Standard @BBL A1.json"),
             json!({"name": "0.20mm Standard @BBL A1", "instantiation": "true", "version": "02.01.00.01",
                    "layer_height": "0.2", "wall_loops": "2", "sparse_infill_density": "15%",
@@ -714,8 +714,8 @@ mod tests {
         )
         .unwrap();
         let own = root.join("own/process");
-        std::fs::create_dir_all(&own).unwrap();
-        std::fs::write(
+        paths::fs::create_dir_all(&own).unwrap();
+        paths::fs::write(
             own.join("Міцний.json"),
             json!({"name": "Міцний", "inherits": "0.20mm Standard @BBL A1", "from": "User",
                    "version": "02.01.00.01", "print_settings_id": "Міцний",

@@ -11,14 +11,15 @@
 //!
 //! Тому при аварії Slicenv повторює нарізку в безпечнішій [`Stage`] і запам'ятовує стадію для
 //! цього рушія (шлях + версія + розмір + час зміни, тобто `EngineInfo::identity`).
+use paths::{FsKindExt as _, PathExt as _};
 use anyhow::{Context as _, Result};
 use serde_json::{Map, Value, json};
 use std::{
     collections::BTreeMap,
-    fs,
     io::{Read as _, Seek as _, SeekFrom, Write as _},
     path::{Path, PathBuf},
 };
+use paths::fs;
 
 /// Стадії від повної до найобережнішої. Кожна наступна вмикає все з попередньої.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -1015,7 +1016,7 @@ mod tests {
             .unwrap();
         assert_eq!(md5.len(), 32);
         assert!(archive.by_name("Metadata/plate_2.gcode").is_ok());
-        assert!(!output.with_extension("partial").exists());
+        assert!(!output.with_extension("partial").vexists());
     }
 
     fn entry(archive: &Path, name: &str) -> String {

@@ -1,9 +1,10 @@
 use std::{
     collections::BTreeMap,
-    fs::{self, OpenOptions},
+    
     io::Write as _,
     path::{Path, PathBuf},
 };
+use paths::fs::{self, OpenOptions};
 
 use anyhow::{Context as _, Result, bail};
 use serde_json::{Map, Value, json};

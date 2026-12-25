@@ -407,7 +407,7 @@ impl Workspace {
                 let result = this
                     .renderer
                     .render_photo_png(w, h, &camera)
-                    .and_then(|png| Ok(std::fs::write(&target, png)?));
+                    .and_then(|png| Ok(paths::fs::write(&target, png)?));
                 this.dirty = true;
                 match result {
                     Ok(()) => this.toast(

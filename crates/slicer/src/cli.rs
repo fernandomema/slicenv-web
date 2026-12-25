@@ -1,11 +1,12 @@
 //! Запуск консольного Bambu Studio: `bambu-studio --slice N … model.3mf`.
 
+use paths::{FsKindExt as _, PathExt as _};
 use std::{
-    fs,
     path::PathBuf,
     process::{Command, Stdio},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+use paths::fs;
 
 use anyhow::{Context as _, Result, bail};
 use serde_json::{Map, Value, json};
@@ -135,7 +136,7 @@ impl SliceCancellation {
                 _ => return,
             }
         };
-        if path.is_file() {
+        if path.vis_file() {
             self.0.lock().unwrap().gcode_ready = true;
         }
     }
@@ -384,7 +385,7 @@ pub fn find_bambu_studio() -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     std::env::split_paths(&path)
         .flat_map(|dir| BINARIES.iter().map(move |b| dir.join(b)))
-        .find(|p| p.is_file())
+        .find(|p| p.vis_file())
 }
 
 #[derive(Clone, Debug)]
@@ -782,8 +783,8 @@ impl SliceAttempt<'_> {
                         .current_dir(work)
                         .args(args)
                         .stdin(Stdio::null())
-                        .stdout(fs::File::create(log_path)?)
-                        .stderr(fs::File::create(work.join("slicer.err.log"))?),
+                        .stdout(std::fs::File::create(log_path)?)
+                        .stderr(std::fs::File::create(work.join("slicer.err.log"))?),
                     None,
                 )
                 .with_context(|| format!("не запустився {}", engine.path.display()))?;
@@ -807,7 +808,7 @@ impl SliceAttempt<'_> {
         }
         let produced = if gcode_only { &gcode_path } else { &gcode_3mf };
         if !status.success()
-            || !produced.is_file()
+            || !produced.vis_file()
             || result
                 .as_ref()
                 .and_then(|r| r.get("return_code"))
@@ -1412,7 +1413,7 @@ Start processing gcode,  Resident memory: 333MB; Shared memory: 84MB; Private me
         token.cancel();
         assert!(thread.join().unwrap().unwrap_err().is::<Cancelled>());
         assert!(start.elapsed() < Duration::from_millis(200));
-        assert!(!std::path::Path::new(&format!("/proc/{pid}")).exists());
+        assert!(!std::path::Path::new(&format!("/proc/{pid}")).vexists());
         assert!(
             token
                 .run(Command::new("sleep").arg("30"), None)

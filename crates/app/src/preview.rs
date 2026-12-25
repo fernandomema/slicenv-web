@@ -157,7 +157,7 @@ impl EarlyPreview {
     }
 
     fn stamp(gcode: &std::path::Path) -> Option<(u64, std::time::SystemTime)> {
-        let meta = std::fs::metadata(gcode).ok()?;
+        let meta = paths::fs::metadata(gcode).ok()?;
         Some((meta.len(), meta.modified().ok()?))
     }
 
@@ -618,7 +618,7 @@ impl Workspace {
             } else {
                 source
             };
-            let result = std::fs::copy(&from, &target);
+            let result = paths::fs::copy(&from, &target);
             this.update(cx, |this, cx| {
                 use crate::widgets::ToastKind;
                 match result {

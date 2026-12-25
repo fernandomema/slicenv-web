@@ -6,6 +6,7 @@
 //! пише експорт на місці (той самий inode, обрізання й запис), тож перед читанням чекаємо,
 //! поки розмір і час зміни перестануть змінюватися.
 
+use paths::{FsKindExt as _, PathExt as _};
 use crate::{
     widgets::{ToastAction, ToastKind},
     workspace::Workspace,
@@ -41,8 +42,8 @@ pub struct Stamp {
 }
 
 pub fn stamp(path: &Path) -> Option<Stamp> {
-    let meta = std::fs::metadata(path).ok()?;
-    meta.is_file().then(|| Stamp {
+    let meta = paths::fs::metadata(path).ok()?;
+    meta.vis_file().then(|| Stamp {
         len: meta.len(),
         modified: meta.modified().ok(),
     })
@@ -422,7 +423,7 @@ mod tests {
             let file = file.clone();
             std::thread::spawn(move || {
                 use std::io::Write as _;
-                let mut f = std::fs::File::create(&file).unwrap();
+                let mut f = paths::fs::File::create(&file).unwrap();
                 for _ in 0..5 {
                     f.write_all(&[7u8; 1000]).unwrap();
                     f.flush().unwrap();
@@ -442,7 +443,7 @@ mod tests {
     #[test]
     fn watcher_reports_rewrites_and_renames_of_listed_files_only() {
         let dir = tempfile::tempdir().unwrap();
-        let dir = std::fs::canonicalize(dir.path()).unwrap();
+        let dir = paths::fs::canonicalize(dir.path()).unwrap();
         let stl = dir.join("bar.stl");
         let other = dir.join("other.stl");
         let write = |path: &Path, x: f64| {
@@ -499,7 +500,7 @@ mod tests {
         // Атомарна заміна: запис у тимчасовий файл і перейменування.
         let tmp = dir.join(".bar.stl.tmp");
         write(&tmp, 60.0);
-        std::fs::rename(&tmp, &stl).unwrap();
+        paths::fs::rename(&tmp, &stl).unwrap();
         assert_eq!(next(), Some(stl.clone()));
         let loaded = project.read_changed_sources(&BTreeSet::from([stl.clone()]));
         project.apply_reloaded(loaded).unwrap();

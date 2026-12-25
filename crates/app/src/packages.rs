@@ -148,7 +148,7 @@ pub(crate) fn installed<'a>(managed: &'a [Value], release: &Value, asset: &Value
 }
 fn active(ws: &Workspace, manifest: &Value) -> bool {
     ws.engine.as_ref().is_some_and(|e| {
-        let actual = std::fs::canonicalize(&e.path).unwrap_or_else(|_| e.path.clone());
+        let actual = paths::fs::canonicalize(&e.path).unwrap_or_else(|_| e.path.clone());
         let executable = manifest["executable_path"]
             .as_str()
             .map(std::path::PathBuf::from);
@@ -160,7 +160,7 @@ fn active(ws: &Workspace, manifest: &Value) -> bool {
                     .as_ref()
                     .and_then(|p| p.parent().map(|p| p.to_owned()))
             });
-        directory.is_some_and(|d| actual.starts_with(std::fs::canonicalize(&d).unwrap_or(d)))
+        directory.is_some_and(|d| actual.starts_with(paths::fs::canonicalize(&d).unwrap_or(d)))
     })
 }
 /// Менеджер рушіїв (`crate::engine_manager`): Linux — AppImage, Windows — portable zip,

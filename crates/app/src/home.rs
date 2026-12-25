@@ -3,6 +3,7 @@
 //! Бібліотека — кілька закріплених тек (коренів), як бічна панель IDE чи Finder. Корені
 //! зберігаються в налаштуваннях; вміст пересканується у фоні за кнопкою, F5 і подіями `notify`.
 
+use paths::{FsKindExt as _, PathExt as _};
 use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
@@ -504,7 +505,7 @@ fn tree_rows(
 /// Пояснення під коренем без моделей: теки немає, або в ній порожньо.
 fn empty_root_note(root: &Path, depth: usize) -> AnyElement {
     let z = zed();
-    let text = if root.is_dir() {
+    let text = if root.vis_dir() {
         "Моделей не знайдено"
     } else {
         "Теку не знайдено"
@@ -707,7 +708,7 @@ pub fn library_menu(
                 .library_recent
                 .iter()
                 // Видалені чи відключені теки не пропонуємо (stat лише поки меню відкрите).
-                .filter(|p| !ws.library_roots.contains(p) && p.is_dir())
+                .filter(|p| !ws.library_roots.contains(p) && p.vis_dir())
                 .collect();
             if !recent.is_empty() {
                 items.push(separator().into_any_element());

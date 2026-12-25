@@ -486,7 +486,7 @@ fn load_cache(account: Option<&str>) -> Vec<cloud::Printer> {
     let Some(account) = account else {
         return Vec::new();
     };
-    std::fs::read(cache_path())
+    paths::fs::read(cache_path())
         .ok()
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
         .and_then(|json| source::cache_for(&json, account))
@@ -512,9 +512,9 @@ fn save_cache(account: Option<&str>, list: &[cloud::Printer]) {
     let json = serde_json::json!({ "account": account, "printers": json });
     let path = cache_path();
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).ok();
+        paths::fs::create_dir_all(dir).ok();
     }
-    let file = std::fs::OpenOptions::new()
+    let file = paths::fs::OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(true)
@@ -537,13 +537,13 @@ fn setup_stamp() -> String {
     open + &match cloud::setup() {
         // Відкритий плагін сам пише в теку стан (obn.state.json, obn.env): стежимо лише за сесією.
         cloud::CloudSetup::Ready { session, plugin } if plugin.origin == cloud::PluginOrigin::OpenBamboo => {
-            let modified = std::fs::metadata(session.dir.join(cloud::obn::SESSION_FILE))
+            let modified = paths::fs::metadata(session.dir.join(cloud::obn::SESSION_FILE))
                 .and_then(|m| m.modified())
                 .ok();
             format!("ready:{}:{modified:?}", session.dir.display())
         }
         cloud::CloudSetup::Ready { session, .. } => {
-            let modified = std::fs::read_dir(&session.dir)
+            let modified = paths::fs::read_dir(&session.dir)
                 .into_iter()
                 .flatten()
                 .flatten()
@@ -2439,7 +2439,7 @@ fn temp(current: Option<f64>, target: Option<f64>) -> String {
 fn plate_bed_type(gcode_3mf: &std::path::Path, plate: u32, fallback: &str) -> String {
     use std::io::Read as _;
     let from_archive = (|| {
-        let mut zip = zip::ZipArchive::new(std::fs::File::open(gcode_3mf).ok()?).ok()?;
+        let mut zip = zip::ZipArchive::new(paths::fs::File::open(gcode_3mf).ok()?).ok()?;
         let mut text = String::new();
         zip.by_name(&format!("Metadata/plate_{plate}.json"))
             .ok()?
@@ -2492,7 +2492,7 @@ fn print_failure(error: &anyhow::Error) -> String {
 /// Код моделі принтера, для якої нарізано файл (`printer_model_id` у slice_info), напр. `N2S`.
 fn sliced_model_id(gcode_3mf: &std::path::Path) -> Option<String> {
     use std::io::Read as _;
-    let mut zip = zip::ZipArchive::new(std::fs::File::open(gcode_3mf).ok()?).ok()?;
+    let mut zip = zip::ZipArchive::new(paths::fs::File::open(gcode_3mf).ok()?).ok()?;
     let mut text = String::new();
     zip.by_name("Metadata/slice_info.config").ok()?.read_to_string(&mut text).ok()?;
     slice_info_model(&text)
@@ -2509,7 +2509,7 @@ fn slice_info_model(text: &str) -> Option<String> {
 fn filament_types(gcode_3mf: &std::path::Path) -> Vec<String> {
     use std::io::Read as _;
     (|| {
-        let mut zip = zip::ZipArchive::new(std::fs::File::open(gcode_3mf).ok()?).ok()?;
+        let mut zip = zip::ZipArchive::new(paths::fs::File::open(gcode_3mf).ok()?).ok()?;
         let mut text = String::new();
         zip.by_name("Metadata/project_settings.config")
             .ok()?
@@ -2549,7 +2549,7 @@ pub(crate) fn open_frame_warning(model_id: &str, types: &[String]) -> Option<Str
 fn filament_slots(gcode_3mf: &std::path::Path) -> usize {
     use std::io::Read as _;
     (|| {
-        let mut zip = zip::ZipArchive::new(std::fs::File::open(gcode_3mf).ok()?).ok()?;
+        let mut zip = zip::ZipArchive::new(paths::fs::File::open(gcode_3mf).ok()?).ok()?;
         let mut text = String::new();
         zip.by_name("Metadata/project_settings.config")
             .ok()?

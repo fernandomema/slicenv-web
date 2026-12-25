@@ -4,6 +4,7 @@
 //! збережених — рідше, і шле в інтерфейс ті самі `CloudMsg` (статус, камера, результат
 //! друку), що й хмара, плюс `CloudMsg::Klipper` для власного стану. API-ключі живуть лише в
 //! `moonraker::store` (файл 0600); у лог і повідомлення вони не потрапляють.
+use paths::{FsKindExt as _, PathExt as _};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -388,18 +389,18 @@ fn as_cloud(p: &SavedPrinter, online: bool) -> cloud::Printer {
 /// `plate_N.gcode` поруч із `*.gcode.3mf`; якщо рушій його не лишив — витягує з архіву.
 pub fn plain_gcode(gcode_3mf: &Path, plate: u32) -> Result<PathBuf, String> {
     let target = moonraker::plate_gcode(gcode_3mf, plate);
-    if target.is_file() {
+    if target.vis_file() {
         return Ok(target);
     }
-    let file = std::fs::File::open(gcode_3mf).map_err(|e| e.to_string())?;
+    let file = paths::fs::File::open(gcode_3mf).map_err(|e| e.to_string())?;
     let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
     let mut entry = archive
         .by_name(&format!("Metadata/plate_{plate}.gcode"))
         .map_err(|e| e.to_string())?;
     let tmp = target.with_extension("gcode.part");
-    let mut out = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
+    let mut out = paths::fs::File::create(&tmp).map_err(|e| e.to_string())?;
     std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &target).map_err(|e| e.to_string())?;
+    paths::fs::rename(&tmp, &target).map_err(|e| e.to_string())?;
     Ok(target)
 }
 
@@ -1763,14 +1764,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let three_mf = dir.path().join("out.gcode.3mf");
         {
-            let mut zip = zip::ZipWriter::new(std::fs::File::create(&three_mf).unwrap());
+            let mut zip = zip::ZipWriter::new(paths::fs::File::create(&three_mf).unwrap());
             zip.start_file("Metadata/plate_2.gcode", zip::write::SimpleFileOptions::default()).unwrap();
             std::io::Write::write_all(&mut zip, b"G28\n").unwrap();
             zip.finish().unwrap();
         }
         let path = plain_gcode(&three_mf, 2).unwrap();
         assert_eq!(path, dir.path().join("plate_2.gcode"));
-        assert_eq!(std::fs::read(&path).unwrap(), b"G28\n");
+        assert_eq!(paths::fs::read(&path).unwrap(), b"G28\n");
         assert!(plain_gcode(&three_mf, 3).is_err());
     }
 }

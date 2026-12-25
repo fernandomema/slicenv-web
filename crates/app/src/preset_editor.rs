@@ -1827,9 +1827,9 @@ mod tests {
     fn printable_area_is_inherited_and_shown_as_whole_polygon() {
         let dir = tempfile::tempdir().unwrap();
         let machine = dir.path().join("system/BBL/machine");
-        std::fs::create_dir_all(&machine).unwrap();
+        paths::fs::create_dir_all(&machine).unwrap();
         let write = |name: &str, value: Value| {
-            std::fs::write(machine.join(format!("{name}.json")), value.to_string()).unwrap();
+            paths::fs::write(machine.join(format!("{name}.json")), value.to_string()).unwrap();
         };
         write(
             "fdm_bbl_3dp_001_common",

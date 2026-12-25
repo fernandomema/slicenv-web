@@ -1,4 +1,5 @@
 //! Installed engine selection. Downloading/updating packages is a separate workflow.
+use paths::{FsKindExt as _, PathExt as _};
 use crate::ui::Toggle as _;
 use crate::{
     theme::zed,
@@ -18,7 +19,7 @@ fn config_path() -> PathBuf {
     paths::config_dir().join("engines.json")
 }
 fn read_config() -> serde_json::Value {
-    std::fs::read(config_path())
+    paths::fs::read(config_path())
         .ok()
         .and_then(|v| serde_json::from_slice(&v).ok())
         .unwrap_or_default()
@@ -31,7 +32,7 @@ fn encode(engine: &Engine) -> serde_json::Value {
 }
 fn write_config(config: &serde_json::Value) -> anyhow::Result<()> {
     let path = config_path();
-    std::fs::create_dir_all(path.parent().unwrap())?;
+    paths::fs::create_dir_all(path.parent().unwrap())?;
     let mut file = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
     serde_json::to_writer_pretty(&mut file, config)?;
     file.persist(path)?;
@@ -47,7 +48,7 @@ fn upsert(
     let mut installed = config["installed"].as_array().cloned().unwrap_or_default();
     let same = |v: &serde_json::Value| decode(v).is_some_and(|e| e.kind == engine.kind && e.path == engine.path);
     let previous = installed.iter().find(|v| same(v)).cloned();
-    installed.retain(|v| decode(v).is_some_and(|e| e.path.is_file()) && !same(v));
+    installed.retain(|v| decode(v).is_some_and(|e| e.path.vis_file()) && !same(v));
     let mut value = encode(engine);
     let old = previous.as_ref();
     if let Some(version) = version.or_else(|| old.and_then(|v| v["version"].as_str())) {
@@ -96,7 +97,7 @@ pub(crate) fn installed() -> Vec<Engine> {
         .into_iter()
         .flatten()
         .filter_map(decode)
-        .filter(|e| e.path.is_file())
+        .filter(|e| e.path.vis_file())
         .collect();
     // Версії, встановлені менеджером, — навіть якщо запис у engines.json загубився.
     for (family, path) in crate::engine_manager::managed_executables(&Default::default()) {
@@ -272,7 +273,7 @@ fn stable_version(version: &str) -> bool {
 fn same_engine(a: &Engine, b: &Engine) -> bool {
     a.kind == b.kind
         && (a.path == b.path
-            || std::fs::canonicalize(&a.path).ok().is_some_and(|p| std::fs::canonicalize(&b.path).ok() == Some(p)))
+            || paths::fs::canonicalize(&a.path).ok().is_some_and(|p| paths::fs::canonicalize(&b.path).ok() == Some(p)))
 }
 
 /// Встановлені рушії з версіями з `engines.json` або маніфесту менеджера (порожня — невідома).
@@ -1188,7 +1189,7 @@ mod list_tests {
     fn manual_engine_is_listed_without_becoming_active_and_keeps_its_mark() {
         let dir = tempfile::tempdir().unwrap();
         let exe = dir.path().join("orca-slicer.exe");
-        std::fs::write(&exe, b"").unwrap();
+        paths::fs::write(&exe, b"").unwrap();
         let engine = Engine { kind: EngineKind::Orca, path: exe };
         let mut config = serde_json::json!({"active": {"kind": "orca", "path": "C:/old.exe"}});
         upsert(&mut config, &engine, None, true);

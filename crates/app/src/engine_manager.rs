@@ -11,6 +11,7 @@
 //! Безпека як у Python-версії: лише офіційні репозиторії, обов’язковий SHA-256 з метаданих
 //! GitHub, жодних шляхів і посилань за межі теки версії, атомарна заміна через `.staging`,
 //! активний рушій у `engines.json` не змінюється.
+use paths::{FsKindExt as _, PathExt as _};
 use std::{
     io::{Read as _, Write as _},
     path::{Component, Path, PathBuf},
@@ -460,7 +461,7 @@ fn install_release(
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-        .any(|p| Path::new(p).join("BBL.json").is_file());
+        .any(|p| Path::new(p).join("BBL.json").vis_file());
     let mut profile_error = Value::Null;
     if !packaged && channel != "nightly" {
         let kind = if family == "orca" { slicer::EngineKind::Orca } else { slicer::EngineKind::Bambu };
@@ -475,12 +476,12 @@ fn install_release(
             .flatten()
             .filter_map(Value::as_str)
             .map(Path::new)
-            .find(|p| p.join("BBL.opc").is_file())
+            .find(|p| p.join("BBL.opc").vis_file())
             .map(|package| {
                 let present: Vec<&str> = wanted
                     .iter()
                     .map(String::as_str)
-                    .filter(|v| package.join(format!("{v}.opc")).is_file())
+                    .filter(|v| package.join(format!("{v}.opc")).vis_file())
                     .collect();
                 slicer::opc::import_catalog(
                     package,
@@ -531,7 +532,7 @@ pub(crate) fn install(
     reject_symlinks(&dirs.engines)?;
     let family_dir = dirs.engines.join(family);
     reject_symlinks(&family_dir)?;
-    std::fs::create_dir_all(&family_dir)?;
+    paths::fs::create_dir_all(&family_dir)?;
     ensure!(
         family_dir.canonicalize()?.parent() == Some(dirs.engines.canonicalize()?.as_path()),
         "тека родини рушія вказує за межі сховища"
@@ -543,7 +544,7 @@ pub(crate) fn install(
         "{}",
         crate::tr_format!("{} {} уже встановлено", family, version)
     );
-    if dirs.config.is_file() {
+    if dirs.config.vis_file() {
         read_config(&dirs.config)?;
     }
 
@@ -552,7 +553,7 @@ pub(crate) fn install(
         Source::Download { url, size } => {
             validate_download_url(url, family)?;
             let path = scratch.path().join(asset_name);
-            let mut file = std::fs::File::create(&path)?;
+            let mut file = paths::fs::File::create(&path)?;
             let mut hasher = Sha256::new();
             let mut sink = HashingWriter { file: &mut file, hasher: &mut hasher };
             let headers = [("User-Agent".to_owned(), "slicenv-engine-manager/1.0".to_owned())];
@@ -574,7 +575,7 @@ pub(crate) fn install(
             path
         }
         Source::Local(path) => {
-            ensure!(path.is_file(), "файл пакета не знайдено: {}", path.display());
+            ensure!(path.vis_file(), "файл пакета не знайдено: {}", path.display());
             reporter.emit("verify", None, None);
             let actual = sha256_file(path)?;
             ensure!(
@@ -588,7 +589,7 @@ pub(crate) fn install(
     ensure!(!cancel.load(Ordering::Acquire), "{}", crate::i18n::tr("Скасовано"));
 
     let staging = family_dir.join(format!(".{version}.staging.{}", unique()));
-    std::fs::create_dir(&staging)?;
+    paths::fs::create_dir(&staging)?;
     let result = (|| -> Result<Value> {
         reporter.emit("extract", None, None);
         extract(&archive, &staging, scratch.path(), cancel)?;
@@ -621,23 +622,23 @@ pub(crate) fn install(
                 Source::Local(_) => None,
             }),
         });
-        std::fs::write(staging.join("manifest.json"), serde_json::to_vec_pretty(&manifest)?)?;
-        std::fs::rename(&staging, &target)?;
+        paths::fs::write(staging.join("manifest.json"), serde_json::to_vec_pretty(&manifest)?)?;
+        paths::fs::rename(&staging, &target)?;
         reporter.emit("register", None, None);
         if let Err(e) = register(&dirs.config, family, &final_executable, version) {
-            std::fs::remove_dir_all(&target).ok();
+            paths::fs::remove_dir_all(&target).ok();
             return Err(e);
         }
         Ok(manifest)
     })();
     if staging.exists() {
-        std::fs::remove_dir_all(&staging).ok();
+        paths::fs::remove_dir_all(&staging).ok();
     }
     result
 }
 
 struct HashingWriter<'a> {
-    file: &'a mut std::fs::File,
+    file: &'a mut paths::fs::File,
     hasher: &'a mut Sha256,
 }
 
@@ -657,7 +658,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 fn sha256_file(path: &Path) -> Result<String> {
-    let mut file = std::fs::File::open(path)?;
+    let mut file = paths::fs::File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 1 << 16];
     loop {
@@ -711,9 +712,9 @@ fn extract(archive: &Path, staging: &Path, scratch: &Path, cancel: &AtomicBool) 
         extract_zip(archive, staging, cancel)
     } else if lower.ends_with(".appimage") {
         let tree = extract_appimage(archive, scratch)?;
-        for entry in std::fs::read_dir(&tree)? {
+        for entry in paths::fs::read_dir(&tree)? {
             let entry = entry?;
-            std::fs::rename(entry.path(), staging.join(entry.file_name()))?;
+            paths::fs::rename(entry.path(), staging.join(entry.file_name()))?;
         }
         Ok(())
     } else if lower.ends_with(".tar.gz") || lower.ends_with(".tar.xz") || lower.ends_with(".tar") {
@@ -728,7 +729,7 @@ fn extract(archive: &Path, staging: &Path, scratch: &Path, cancel: &AtomicBool) 
 /// Zip без виходу за теку (`enclosed_name`), без символьних посилань; `.pdb` (символи
 /// налагодження Windows, сотні МБ) не розпаковуються — рушію вони не потрібні.
 fn extract_zip(archive: &Path, staging: &Path, cancel: &AtomicBool) -> Result<()> {
-    let mut zip = zip::ZipArchive::new(std::io::BufReader::new(std::fs::File::open(archive)?))?;
+    let mut zip = zip::ZipArchive::new(std::io::BufReader::new(paths::fs::File::open(archive)?))?;
     for i in 0..zip.len() {
         ensure!(!cancel.load(Ordering::Acquire), "{}", crate::i18n::tr("Скасовано"));
         let mut entry = zip.by_index(i)?;
@@ -743,18 +744,18 @@ fn extract_zip(archive: &Path, staging: &Path, cancel: &AtomicBool) -> Result<()
         }
         let dest = staging.join(&relative);
         if entry.is_dir() {
-            std::fs::create_dir_all(&dest)?;
+            paths::fs::create_dir_all(&dest)?;
             continue;
         }
         if let Some(parent) = dest.parent() {
-            std::fs::create_dir_all(parent)?;
+            paths::fs::create_dir_all(parent)?;
         }
-        let mut out = std::fs::File::create(&dest)?;
+        let mut out = paths::fs::File::create(&dest)?;
         std::io::copy(&mut entry, &mut out)?;
         #[cfg(unix)]
         if let Some(mode) = entry.unix_mode() {
             use std::os::unix::fs::PermissionsExt as _;
-            std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(mode & 0o755))?;
+            paths::fs::set_permissions(&dest, paths::fs::Permissions::from_mode(mode & 0o755))?;
         }
     }
     Ok(())
@@ -773,14 +774,14 @@ fn extract_appimage(archive: &Path, scratch: &Path) -> Result<PathBuf> {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .output();
-    if !unsquashed.as_ref().is_ok_and(|o| o.status.success()) || !root.is_dir() {
+    if !unsquashed.as_ref().is_ok_and(|o| o.status.success()) || !root.vis_dir() {
         if root.exists() {
-            std::fs::remove_dir_all(&root).ok();
+            paths::fs::remove_dir_all(&root).ok();
         }
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
-            std::fs::set_permissions(&archive, std::fs::Permissions::from_mode(0o755))?;
+            paths::fs::set_permissions(&archive, paths::fs::Permissions::from_mode(0o755))?;
         }
         let run = paths::host::command(&archive)
             .arg("--appimage-extract")
@@ -789,7 +790,7 @@ fn extract_appimage(archive: &Path, scratch: &Path) -> Result<PathBuf> {
             .stderr(std::process::Stdio::piped())
             .output()
             .context("не вдалося запустити AppImage для розпакування")?;
-        if !run.status.success() || !root.is_dir() {
+        if !run.status.success() || !root.vis_dir() {
             let detail = match &unsquashed {
                 Ok(o) => String::from_utf8_lossy(&o.stderr).trim().to_owned(),
                 Err(_) => "unsquashfs недоступний".into(),
@@ -834,7 +835,7 @@ fn extract_tar(archive: &Path, staging: &Path) -> Result<()> {
 fn extract_dmg(archive: &Path, staging: &Path, scratch: &Path) -> Result<()> {
     ensure!(cfg!(target_os = "macos"), "образ .dmg відкривається лише на macOS");
     let mount = scratch.join("mnt");
-    std::fs::create_dir_all(&mount)?;
+    paths::fs::create_dir_all(&mount)?;
     let attached = paths::host::command("hdiutil")
         .args(["attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint"])
         .arg(&mount)
@@ -843,7 +844,7 @@ fn extract_dmg(archive: &Path, staging: &Path, scratch: &Path) -> Result<()> {
         .status()?;
     ensure!(attached.success(), "hdiutil не підключив образ");
     let copied = (|| -> Result<()> {
-        let app = std::fs::read_dir(&mount)?
+        let app = paths::fs::read_dir(&mount)?
             .flatten()
             .map(|e| e.path())
             .find(|p| p.extension().is_some_and(|e| e == "app") && !p.is_symlink())
@@ -864,12 +865,12 @@ fn audit_tree(root: &Path) -> Result<()> {
     let base = root.canonicalize()?;
     let mut stack = vec![root.to_owned()];
     while let Some(dir) = stack.pop() {
-        for entry in std::fs::read_dir(&dir)? {
+        for entry in paths::fs::read_dir(&dir)? {
             let entry = entry?;
             let path = entry.path();
             let kind = entry.file_type()?;
             if kind.is_symlink() {
-                let link = std::fs::read_link(&path)?;
+                let link = paths::fs::read_link(&path)?;
                 let resolved = if link.is_absolute() { link } else { path.parent().unwrap().join(link) };
                 let inside = match resolved.canonicalize() {
                     Ok(real) => real.starts_with(&base),
@@ -887,7 +888,7 @@ fn audit_tree(root: &Path) -> Result<()> {
                     path.display()
                 );
             }
-            if kind.is_dir() {
+            if kind.vis_dir() {
                 stack.push(path);
             }
         }
@@ -907,7 +908,7 @@ fn executable_names(family: &str, os: Os) -> &'static [&'static str] {
 #[cfg(unix)]
 fn make_executable(path: &Path) -> Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))?;
+    paths::fs::set_permissions(path, paths::fs::Permissions::from_mode(0o755))?;
     Ok(())
 }
 
@@ -920,22 +921,22 @@ fn is_executable(path: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
-        path.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        path.metadata().is_ok_and(|m| m.vis_file() && m.permissions().mode() & 0o111 != 0)
     }
     #[cfg(not(unix))]
     {
-        path.is_file()
+        path.vis_file()
     }
 }
 
 pub(crate) fn find_executable(root: &Path, family: &str, os: Os) -> Result<PathBuf> {
     let names = executable_names(family, os);
-    let regular = |p: &Path| p.symlink_metadata().is_ok_and(|m| m.is_file());
+    let regular = |p: &Path| paths::fs::symlink_metadata(p).is_ok_and(|m| m.vis_file());
     match os {
         Os::Windows => {
             // Portable zip: exe у корені або в одній підтеці.
             let mut dirs = vec![root.to_owned()];
-            dirs.extend(std::fs::read_dir(root)?.flatten().map(|e| e.path()).filter(|p| p.is_dir()));
+            dirs.extend(paths::fs::read_dir(root)?.flatten().map(|e| e.path()).filter(|p| p.vis_dir()));
             for dir in dirs {
                 if let Some(found) = names.iter().map(|n| dir.join(n)).find(|p| regular(p)) {
                     return Ok(found);
@@ -943,7 +944,7 @@ pub(crate) fn find_executable(root: &Path, family: &str, os: Os) -> Result<PathB
             }
         }
         Os::Mac => {
-            for app in std::fs::read_dir(root)?.flatten().map(|e| e.path()) {
+            for app in paths::fs::read_dir(root)?.flatten().map(|e| e.path()) {
                 let macos = app.join("Contents/MacOS");
                 if let Some(found) = names.iter().map(|n| macos.join(n)).find(|p| regular(p)) {
                     return Ok(found);
@@ -968,11 +969,11 @@ pub(crate) fn find_executable(root: &Path, family: &str, os: Os) -> Result<PathB
             }
             let mut stack = vec![root.to_owned()];
             while let Some(dir) = stack.pop() {
-                for path in std::fs::read_dir(&dir)?.flatten().map(|e| e.path()) {
+                for path in paths::fs::read_dir(&dir)?.flatten().map(|e| e.path()) {
                     if path.is_symlink() {
                         continue;
                     }
-                    if path.is_dir() {
+                    if path.vis_dir() {
                         stack.push(path);
                     } else if is_executable(&path) {
                         let name = path.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
@@ -992,13 +993,13 @@ fn profile_dirs(root: &Path) -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = [&["resources", "profiles"][..], &["resources", "printers"], &["profiles"]]
         .iter()
         .map(|parts| parts.iter().fold(root.to_owned(), |p, part| p.join(part)))
-        .filter(|p| p.is_dir())
+        .filter(|p| p.vis_dir())
         .collect();
     // macOS: `<App>.app/Contents/Resources/profiles`.
-    if let Ok(entries) = std::fs::read_dir(root) {
+    if let Ok(entries) = paths::fs::read_dir(root) {
         for app in entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "app")) {
             let profiles = app.join("Contents").join("Resources").join("profiles");
-            if profiles.is_dir() {
+            if profiles.vis_dir() {
                 found.push(profiles);
             }
         }
@@ -1009,10 +1010,10 @@ fn profile_dirs(root: &Path) -> Vec<PathBuf> {
 // ---- engines.json ----
 
 fn read_config(path: &Path) -> Result<Value> {
-    if !path.is_file() {
+    if !path.vis_file() {
         return Ok(json!({}));
     }
-    let value: Value = serde_json::from_slice(&std::fs::read(path)?)
+    let value: Value = serde_json::from_slice(&paths::fs::read(path)?)
         .with_context(|| format!("пошкоджений список рушіїв: {}", path.display()))?;
     ensure!(value.is_object(), "engines.json має містити об’єкт: {}", path.display());
     Ok(value)
@@ -1020,7 +1021,7 @@ fn read_config(path: &Path) -> Result<Value> {
 
 fn write_config(path: &Path, config: &Value) -> Result<()> {
     let parent = path.parent().context("шлях engines.json без теки")?;
-    std::fs::create_dir_all(parent)?;
+    paths::fs::create_dir_all(parent)?;
     let mut file = tempfile::NamedTempFile::new_in(parent)?;
     serde_json::to_writer_pretty(&mut file, config)?;
     file.write_all(b"\n")?;
@@ -1034,7 +1035,7 @@ fn register(config_path: &Path, family: &str, executable: &Path, version: &str) 
     let path = executable.to_string_lossy();
     let mut installed: Vec<Value> = config["installed"].as_array().cloned().unwrap_or_default();
     installed.retain(|e| {
-        e["path"].as_str().is_some_and(|p| Path::new(p).is_file())
+        e["path"].as_str().is_some_and(|p| Path::new(p).vis_file())
             && !(e["kind"] == family && e["path"].as_str() == Some(&path))
     });
     installed.push(json!({"kind": family, "path": path, "version": version}));
@@ -1044,14 +1045,14 @@ fn register(config_path: &Path, family: &str, executable: &Path, version: &str) 
 
 /// Прибирає версію зі списку; повертає, чи була вона активною (тоді активного рушія немає).
 fn unregister(config_path: &Path, family: &str, executable: &Path) -> Result<bool> {
-    if !config_path.is_file() {
+    if !config_path.vis_file() {
         return Ok(false);
     }
     let mut config = read_config(config_path)?;
     let path = executable.to_string_lossy();
     if let Some(installed) = config["installed"].as_array_mut() {
         installed.retain(|e| {
-            e["path"].as_str().is_some_and(|p| Path::new(p).is_file())
+            e["path"].as_str().is_some_and(|p| Path::new(p).vis_file())
                 && !(e["kind"] == family && e["path"].as_str() == Some(&path))
         });
     }
@@ -1067,7 +1068,7 @@ fn unregister(config_path: &Path, family: &str, executable: &Path) -> Result<boo
 
 fn validate_managed(target: &Path, family: &str, version: &str) -> Result<Value> {
     reject_symlinks(target)?;
-    let data: Value = serde_json::from_slice(&std::fs::read(target.join("manifest.json"))?)
+    let data: Value = serde_json::from_slice(&paths::fs::read(target.join("manifest.json"))?)
         .context("пошкоджений manifest.json")?;
     ensure!(
         data["managed"] == true && data["family"] == family && data["version"] == version,
@@ -1089,7 +1090,7 @@ fn validate_managed(target: &Path, family: &str, version: &str) -> Result<Value>
 /// на поточне розташування, якщо відносна будова та сама.
 fn relocate(entry: &Path, family: &str, data: Value) -> Value {
     let raw = data["executable_path"].as_str().unwrap_or("");
-    if raw.is_empty() || Path::new(raw).is_file() {
+    if raw.is_empty() || Path::new(raw).vis_file() {
         return data;
     }
     let version = entry.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -1119,8 +1120,8 @@ fn relocate(entry: &Path, family: &str, data: Value) -> Value {
     }
     if let Ok(bytes) = serde_json::to_vec_pretty(&healed) {
         let temp = entry.join(format!(".manifest.json.tmp.{}", std::process::id()));
-        if std::fs::write(&temp, bytes).is_ok() {
-            std::fs::rename(&temp, entry.join("manifest.json")).ok();
+        if paths::fs::write(&temp, bytes).is_ok() {
+            paths::fs::rename(&temp, entry.join("manifest.json")).ok();
         }
     }
     healed
@@ -1130,10 +1131,10 @@ fn dir_size(path: &Path) -> u64 {
     let mut total = 0;
     let mut stack = vec![path.to_owned()];
     while let Some(dir) = stack.pop() {
-        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        for entry in paths::fs::read_dir(&dir).into_iter().flatten().flatten() {
             match entry.file_type() {
-                Ok(t) if t.is_dir() => stack.push(entry.path()),
-                Ok(t) if t.is_file() => total += entry.metadata().map(|m| m.len()).unwrap_or(0),
+                Ok(t) if t.vis_dir() => stack.push(entry.path()),
+                Ok(t) if t.vis_file() => total += entry.metadata().map(|m| m.len()).unwrap_or(0),
                 _ => {}
             }
         }
@@ -1146,17 +1147,17 @@ pub(crate) fn list(dirs: &Dirs) -> Result<Vec<Value>> {
     let mut out = Vec::new();
     for (family, _) in REPOS {
         let family_dir = dirs.engines.join(family);
-        if family_dir.is_symlink() || !family_dir.is_dir() {
+        if family_dir.is_symlink() || !family_dir.vis_dir() {
             continue;
         }
-        let mut entries: Vec<_> = std::fs::read_dir(&family_dir)?.flatten().map(|e| e.path()).collect();
+        let mut entries: Vec<_> = paths::fs::read_dir(&family_dir)?.flatten().map(|e| e.path()).collect();
         entries.sort();
         for entry in entries {
             let name = entry.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            if name.starts_with('.') || !entry.is_dir() {
+            if name.starts_with('.') || !entry.vis_dir() {
                 continue;
             }
-            let Ok(bytes) = std::fs::read(entry.join("manifest.json")) else { continue };
+            let Ok(bytes) = paths::fs::read(entry.join("manifest.json")) else { continue };
             let Ok(data) = serde_json::from_slice::<Value>(&bytes) else { continue };
             if data["managed"] != true {
                 continue;
@@ -1196,7 +1197,7 @@ pub(crate) fn managed_executables(dirs: &Dirs) -> Vec<(String, PathBuf)> {
 /// чотирьох рівнів угору: `bin/`, `<App>.app/Contents/MacOS/`).
 pub(crate) fn manifest_version(executable: &Path) -> Option<String> {
     executable.ancestors().skip(1).take(4).find_map(|dir| {
-        let data: Value = serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).ok()?).ok()?;
+        let data: Value = serde_json::from_slice(&paths::fs::read(dir.join("manifest.json")).ok()?).ok()?;
         (data["managed"] == true).then(|| data["version"].as_str().map(str::to_owned)).flatten()
     })
 }
@@ -1213,9 +1214,9 @@ pub(crate) fn remove(dirs: &Dirs, family: &str, version: &str) -> Result<Value> 
     );
     let target = family_dir.join(version);
     reject_symlinks(&target)?;
-    ensure!(target.is_dir(), "{}", crate::tr_format!("{} {} не встановлено", family, version));
+    ensure!(target.vis_dir(), "{}", crate::tr_format!("{} {} не встановлено", family, version));
     ensure!(
-        target.join("manifest.json").is_file(),
+        target.join("manifest.json").vis_file(),
         "тека {} не створена менеджером — не видаляю",
         target.display()
     );
@@ -1232,15 +1233,15 @@ pub(crate) fn remove(dirs: &Dirs, family: &str, version: &str) -> Result<Value> 
         );
     }
     let trash = family_dir.join(format!(".{version}.trash.{}", unique()));
-    std::fs::rename(&target, &trash)?;
+    paths::fs::rename(&target, &trash)?;
     let was_active = match unregister(&dirs.config, family, &executable) {
         Ok(v) => v,
         Err(e) => {
-            std::fs::rename(&trash, &target).ok();
+            paths::fs::rename(&trash, &target).ok();
             return Err(e);
         }
     };
-    std::fs::remove_dir_all(&trash)?;
+    paths::fs::remove_dir_all(&trash)?;
     Ok(json!({
         "family": family,
         "version": version,

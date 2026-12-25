@@ -3,13 +3,14 @@
 //! Сканування й стеження не залежать від gpui: `scan` виконується у фоні, а `Watch` лише
 //! сигналізує в канал, що щось змінилось, — дебаунс і пересканування робить UI (`home.rs`).
 
+use paths::{FsKindExt as _, PathExt as _};
 use std::{
     collections::HashSet,
-    fs,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::SystemTime,
 };
+use paths::fs;
 
 use gpui::{Image, ImageFormat, SharedString};
 
@@ -53,7 +54,7 @@ fn models_dir() -> Option<PathBuf> {
         return None;
     }
     let models = paths::home_dir().join("Documents/3d-models");
-    models.is_dir().then_some(models)
+    models.vis_dir().then_some(models)
 }
 
 /// Тека, з якої починаються діалоги відкриття й збереження, доки бібліотека порожня.
@@ -149,9 +150,9 @@ fn is_engine_install(items: &[fs::DirEntry]) -> bool {
             .iter()
             .any(|e| name.eq_ignore_ascii_case(e))
         {
-            return item.file_type().is_ok_and(|t| !t.is_dir());
+            return item.file_type().is_ok_and(|t| !t.vis_dir());
         }
-        name.eq_ignore_ascii_case("resources") && item.path().join("profiles").is_dir()
+        name.eq_ignore_ascii_case("resources") && item.path().join("profiles").vis_dir()
     })
 }
 
@@ -187,7 +188,7 @@ fn walk(index: usize, root: &Path, dir: &Path, engines: &Path, depth: usize, out
         let path = item.path();
         // Без переходу за посиланнями: символьні посилання й з’єднання могли б зациклити обхід.
         let Ok(meta) = item.metadata() else { continue };
-        if meta.is_dir() {
+        if meta.vis_dir() {
             let name = item.file_name();
             let name = name.to_string_lossy();
             if depth >= MAX_DEPTH || skipped_name(&name) || hidden_by_attributes(&meta) {
@@ -200,7 +201,7 @@ fn walk(index: usize, root: &Path, dir: &Path, engines: &Path, depth: usize, out
             }
             continue;
         }
-        if !meta.is_file() || !is_library_file(&path) {
+        if !meta.vis_file() || !is_library_file(&path) {
             continue;
         }
         if out.entries.len() >= MAX_ENTRIES {
@@ -285,7 +286,7 @@ fn relevant_under(
         return true;
     }
     // Тека: відома (видалили чи перейменували) або нова.
-    !skipped_name(&last) && (known_dirs.contains(path) || path.is_dir())
+    !skipped_name(&last) && (known_dirs.contains(path) || path.vis_dir())
 }
 
 /// MakerWorld зберігає пробіли як `+`: «Sazanami+I+·+250mm» → «Sazanami I · 250mm».

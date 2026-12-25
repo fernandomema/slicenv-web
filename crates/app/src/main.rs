@@ -72,6 +72,7 @@ mod source_watch;
 mod workspace;
 mod wizard;
 
+use paths::{FsKindExt as _, PathExt as _};
 use std::path::{Path, PathBuf};
 
 use gpui::{
@@ -147,7 +148,7 @@ fn main() {
     }
     // Тека в аргументах — додатковий корінь бібліотеки на цей сеанс; файл просто відкривається.
     let (library_dir, open_file) = match arg {
-        Some(p) if p.is_dir() => (Some(p), None),
+        Some(p) if p.vis_dir() => (Some(p), None),
         Some(p) => (None, Some(p)),
         None => (None, None),
     };

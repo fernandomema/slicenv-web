@@ -31,6 +31,7 @@
 //! (0 — без переваги, 1 — темна, 2 — світла) і `accent-color` (три `f64` 0…1; поза межами — не задано).
 //! Через `ashpd`: він уже в дереві залежностей gpui-component, тож нових крейтів немає.
 
+use paths::{FsKindExt as _, PathExt as _};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -299,23 +300,23 @@ pub fn omarchy_theme_dir() -> Option<PathBuf> {
         home.join(".config/omarchy/current/theme"),
     ]
     .into_iter()
-    .find_map(|p| std::fs::canonicalize(&p).ok().filter(|p| p.is_dir()))
+    .find_map(|p| paths::fs::canonicalize(&p).ok().filter(|p| p.vis_dir()))
 }
 
 /// Читає тему з каталогу (`colors.toml`, інакше `alacritty.toml`). Шрифт не визначає.
 pub fn read_omarchy_theme(dir: &Path) -> Option<OmarchyTheme> {
-    let keys = match std::fs::read_to_string(dir.join("colors.toml")) {
+    let keys = match paths::fs::read_to_string(dir.join("colors.toml")) {
         Ok(text) => parse_colors_toml(&text),
-        Err(_) => parse_alacritty_toml(&std::fs::read_to_string(dir.join("alacritty.toml")).ok()?),
+        Err(_) => parse_alacritty_toml(&paths::fs::read_to_string(dir.join("alacritty.toml")).ok()?),
     };
     let name = dir
         .parent()
-        .and_then(|p| std::fs::read_to_string(p.join("theme.name")).ok())
+        .and_then(|p| paths::fs::read_to_string(p.join("theme.name")).ok())
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty())
         .or_else(|| dir.file_name().map(|n| n.to_string_lossy().into_owned()))
         .unwrap_or_else(|| "omarchy".into());
-    resolve_palette(&name, &keys, dir.join("light.mode").exists())
+    resolve_palette(&name, &keys, dir.join("light.mode").vexists())
 }
 
 /// Відбиток стану теми: шлях після розв’язання симлінка й вміст файлів, з яких беремо палітру.
@@ -328,7 +329,7 @@ fn omarchy_signature() -> Option<(PathBuf, Vec<u8>)> {
         "light.mode",
         "../theme.name",
     ] {
-        if let Ok(b) = std::fs::read(dir.join(file)) {
+        if let Ok(b) = paths::fs::read(dir.join(file)) {
             bytes.extend_from_slice(file.as_bytes());
             bytes.extend(b);
         }
@@ -596,18 +597,18 @@ mod tests {
     fn current_theme_found_via_state_dir_and_legacy_symlink() {
         let home = tempfile::tempdir().unwrap();
         let themes = home.path().join(".config/omarchy/themes");
-        std::fs::create_dir_all(&themes).unwrap();
+        paths::fs::create_dir_all(&themes).unwrap();
         for name in ["tokyo-night", "gruvbox"] {
             let dir = themes.join(name);
-            std::fs::create_dir_all(&dir).unwrap();
-            std::fs::copy(
+            paths::fs::create_dir_all(&dir).unwrap();
+            paths::fs::copy(
                 Path::new(FIXTURES).join(name).join("colors.toml"),
                 dir.join("colors.toml"),
             )
             .unwrap();
         }
         let current = home.path().join(".config/omarchy/current");
-        std::fs::create_dir_all(&current).unwrap();
+        paths::fs::create_dir_all(&current).unwrap();
         #[cfg(unix)]
         std::os::unix::fs::symlink(themes.join("tokyo-night"), current.join("theme")).unwrap();
         let resolve = |home: &Path| {
@@ -616,20 +617,20 @@ mod tests {
                 home.join(".config/omarchy/current/theme"),
             ];
             dirs.into_iter()
-                .find_map(|p| std::fs::canonicalize(p).ok())
+                .find_map(|p| paths::fs::canonicalize(p).ok())
                 .and_then(|d| read_omarchy_theme(&d))
         };
         #[cfg(unix)]
         assert_eq!(resolve(home.path()).unwrap().name, "tokyo-night");
         // Новий формат має пріоритет: каталог у ~/.local/state, ім’я з theme.name.
         let state = home.path().join(".local/state/omarchy/current");
-        std::fs::create_dir_all(state.join("theme")).unwrap();
-        std::fs::copy(
+        paths::fs::create_dir_all(state.join("theme")).unwrap();
+        paths::fs::copy(
             themes.join("gruvbox/colors.toml"),
             state.join("theme/colors.toml"),
         )
         .unwrap();
-        std::fs::write(state.join("theme.name"), "gruvbox\n").unwrap();
+        paths::fs::write(state.join("theme.name"), "gruvbox\n").unwrap();
         let t = resolve(home.path()).unwrap();
         assert_eq!(t.name, "gruvbox");
         assert_eq!(t.background, Rgb(0x28, 0x28, 0x28));

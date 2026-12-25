@@ -4,6 +4,7 @@
 //! `solidcraft <файл>`: STEP / IGES / 3MF / STL / OBJ як новий дизайн, `.sc` — збережений дизайн.
 //! Flatpak запускається через `flatpak run io.tangencylabs.solidcraft`, а не хостовим `solidcraft`.
 
+use paths::{FsKindExt as _, PathExt as _};
 use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -53,11 +54,11 @@ fn is_executable(path: &Path) -> bool {
     {
         use std::os::unix::fs::PermissionsExt as _;
         path.metadata()
-            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+            .is_ok_and(|m| m.vis_file() && m.permissions().mode() & 0o111 != 0)
     }
     #[cfg(not(unix))]
     {
-        path.is_file()
+        path.vis_file()
     }
 }
 
@@ -75,7 +76,7 @@ fn in_path(name: &str) -> Option<PathBuf> {
 /// AppImage SolidCraft у теці: `solidcraft-linux-x86_64.AppImage`, `solidcraft-0.60.1-linux-….AppImage`.
 /// Найновіший за часом зміни, якщо їх кілька.
 fn appimage_in(dir: &Path) -> Option<PathBuf> {
-    std::fs::read_dir(dir)
+    paths::fs::read_dir(dir)
         .ok()?
         .flatten()
         .map(|e| e.path())
@@ -93,7 +94,7 @@ fn flatpak_installed(home: Option<&Path>) -> bool {
     if let Some(home) = home {
         roots.push(home.join(".local/share/flatpak/app"));
     }
-    roots.iter().any(|r| r.join(FLATPAK_ID).join("current").exists())
+    roots.iter().any(|r| r.join(FLATPAK_ID).join("current").vexists())
 }
 
 /// Пошук без кешу: змінна `SLICENV_SOLIDCRAFT`, PATH, Flatpak, AppImage у типових теках,
@@ -120,7 +121,7 @@ pub fn find_uncached() -> Option<Launcher> {
         ];
         for dir in dirs.into_iter().flatten() {
             let exe = dir.join("SolidCraft").join("solidcraft.exe");
-            if exe.is_file() {
+            if exe.vis_file() {
                 return Some(Launcher::Exe(exe));
             }
         }
@@ -163,7 +164,7 @@ pub fn find() -> Option<Launcher> {
 /// Що відкривати для джерела `source`: `.sc` з тим самим іменем поруч, якщо є, інакше сам файл.
 pub fn edit_target(source: &Path) -> PathBuf {
     let design = source.with_extension("sc");
-    if design != source && design.is_file() {
+    if design != source && design.vis_file() {
         design
     } else {
         source.to_owned()
@@ -194,10 +195,10 @@ mod tests {
     fn design_next_to_the_mesh_is_preferred() {
         let dir = tempfile::tempdir().unwrap();
         let stl = dir.path().join("bracket.stl");
-        std::fs::write(&stl, b"solid\nendsolid\n").unwrap();
+        paths::fs::write(&stl, b"solid\nendsolid\n").unwrap();
         assert_eq!(edit_target(&stl), stl);
         let design = dir.path().join("bracket.sc");
-        std::fs::write(&design, b"{}").unwrap();
+        paths::fs::write(&design, b"{}").unwrap();
         assert_eq!(edit_target(&stl), design);
         assert_eq!(edit_target(&design), design);
     }
@@ -207,16 +208,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(appimage_in(dir.path()), None);
         let image = dir.path().join("solidcraft-0.60.1-linux-x86_64.AppImage");
-        std::fs::write(&image, b"").unwrap();
-        std::fs::write(dir.path().join("other.AppImage"), b"").unwrap();
+        paths::fs::write(&image, b"").unwrap();
+        paths::fs::write(dir.path().join("other.AppImage"), b"").unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
             assert_eq!(appimage_in(dir.path()), None, "без біта виконання");
             for name in ["solidcraft-0.60.1-linux-x86_64.AppImage", "other.AppImage"] {
-                std::fs::set_permissions(
+                paths::fs::set_permissions(
                     dir.path().join(name),
-                    std::fs::Permissions::from_mode(0o755),
+                    paths::fs::Permissions::from_mode(0o755),
                 )
                 .unwrap();
             }

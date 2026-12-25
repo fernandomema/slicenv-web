@@ -1,4 +1,5 @@
 //! External tool: pinned, checksummed upstream CLI. No geometry engine is vendored.
+use paths::{FsKindExt as _, PathExt as _};
 use anyhow::{Context as _, Result, ensure};
 use project::{DAffine3, DVec3, InstanceRef, Project, Volume, VolumeKind};
 use sha2::{Digest, Sha256};
@@ -20,8 +21,8 @@ fn cli() -> PathBuf {
     directory().join("source/plugins/cli/support-fins.js")
 }
 pub fn installed() -> bool {
-    cli().is_file()
-        && std::fs::read_to_string(directory().join("VERSION")).is_ok_and(|s| s == VERSION)
+    cli().vis_file()
+        && paths::fs::read_to_string(directory().join("VERSION")).is_ok_and(|s| s == VERSION)
 }
 pub fn runtime() -> Option<String> {
     ["bun", "node", "deno"]
@@ -71,7 +72,7 @@ pub fn install() -> Result<()> {
     paths::offline::ensure_online()?;
     let destination = directory();
     let parent = destination.parent().unwrap();
-    std::fs::create_dir_all(parent)?;
+    paths::fs::create_dir_all(parent)?;
     let stage = tempfile::tempdir_in(parent)?;
     let archive = stage.path().join("source.tar.gz");
     let mut download = paths::host::command("curl");
@@ -91,11 +92,11 @@ pub fn install() -> Result<()> {
         ));
     checked(download)?;
     ensure!(
-        format!("{:x}", Sha256::digest(std::fs::read(&archive)?)) == SHA256,
+        format!("{:x}", Sha256::digest(paths::fs::read(&archive)?)) == SHA256,
         "Support Fins: SHA-256 не збігається"
     );
     let source = stage.path().join("source");
-    std::fs::create_dir(&source)?;
+    paths::fs::create_dir(&source)?;
     let mut extract = paths::host::command("tar");
     extract
         .arg("-xzf")
@@ -105,38 +106,38 @@ pub fn install() -> Result<()> {
         .arg(&source);
     checked(extract)?;
     // Source archives have no package manifest; make ESM explicit for Node 20.
-    std::fs::write(
+    paths::fs::write(
         source.join("package.json"),
         r#"{"private":true,"type":"module"}"#,
     )?;
-    std::fs::remove_file(archive)?;
-    std::fs::write(stage.path().join("VERSION"), VERSION)?;
-    std::fs::copy(source.join("LICENSE"), stage.path().join("LICENSE"))?;
-    std::fs::write(
+    paths::fs::remove_file(archive)?;
+    paths::fs::write(stage.path().join("VERSION"), VERSION)?;
+    paths::fs::copy(source.join("LICENSE"), stage.path().join("LICENSE"))?;
+    paths::fs::write(
         stage.path().join("PROVENANCE.md"),
         include_str!("../../../docs/support-fins.md"),
     )?;
     // Publish a complete directory; roll back if the final rename fails.
     let ready = stage.path().join("ready");
-    std::fs::create_dir(&ready)?;
+    paths::fs::create_dir(&ready)?;
     for entry in ["source", "VERSION", "LICENSE", "PROVENANCE.md"] {
-        std::fs::rename(stage.path().join(entry), ready.join(entry))?;
+        paths::fs::rename(stage.path().join(entry), ready.join(entry))?;
     }
     let backup = stage.path().join("previous");
     if destination.exists() {
-        std::fs::rename(&destination, &backup)?;
+        paths::fs::rename(&destination, &backup)?;
     }
-    if let Err(err) = std::fs::rename(&ready, &destination) {
+    if let Err(err) = paths::fs::rename(&ready, &destination) {
         if backup.exists() {
-            std::fs::rename(backup, destination)?;
+            paths::fs::rename(backup, destination)?;
         }
         return Err(err.into());
     }
     Ok(())
 }
 pub fn remove() -> Result<()> {
-    if directory().exists() {
-        std::fs::remove_dir_all(directory())?;
+    if directory().vexists() {
+        paths::fs::remove_dir_all(directory())?;
     }
     Ok(())
 }
@@ -170,7 +171,7 @@ fn export(project: &Project, key: InstanceRef, path: &Path) -> Result<()> {
         triangles > 0 && triangles <= u32::MAX as usize,
         "Порожня або завелика сітка"
     );
-    let mut out = std::io::BufWriter::new(std::fs::File::create(path)?);
+    let mut out = std::io::BufWriter::new(paths::fs::File::create(path)?);
     out.write_all(&[0; 80])?;
     out.write_all(&(triangles as u32).to_le_bytes())?;
     for volume in &object.volumes {
@@ -273,7 +274,7 @@ fn generate(project: Project, key: InstanceRef, options: Vec<(String, String)>) 
     }
     checked(command)?;
     ensure!(
-        output.is_file(),
+        output.vis_file(),
         "Support Fins: немає плавців для цієї орієнтації"
     );
     import(&output, project.instance(key)?.transform)
