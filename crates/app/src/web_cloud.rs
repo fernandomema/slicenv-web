@@ -47,7 +47,7 @@ async fn fetch(method: &str, path: &str, body: Option<Vec<u8>>) -> Result<Value,
     init.set_headers(&headers);
     let window = web_sys::window().ok_or("no window")?;
     let response: web_sys::Response =
-        wasm_bindgen_futures::JsFuture::from(window.fetch_with_str_and_init(&format!("/api/cloud/{path}"), &init))
+        wasm_bindgen_futures::JsFuture::from(window.fetch_with_str_and_init(&format!("{}/api/cloud/{path}", crate::web_download::web_base()), &init))
             .await
             .map_err(|_| tr("Немає зв’язку із сервером"))?
             .dyn_into()

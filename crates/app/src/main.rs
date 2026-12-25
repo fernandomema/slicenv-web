@@ -201,6 +201,8 @@ fn main() {
         {
             paths::set_var("SLICENV_SLICE_TOKEN", token);
         }
+        // Under a reverse proxy prefix (e.g. /slicer) every server URL gets the prefix.
+        paths::set_var("SLICENV_SLICE_SERVER", web_download::web_base());
         if web_install_remote_engine().await.is_none() {
             web_sys::console::warn_1(&"no slicing server: running without an engine".into());
         }
@@ -286,12 +288,13 @@ async fn gloo_timers_sleep(ms: i32) {
 #[cfg(target_arch = "wasm32")]
 async fn web_install_remote_engine() -> Option<()> {
     use std::io::Read as _;
-    let reply = fetch_bytes("/api/engine").await?;
+    let base = web_download::web_base();
+    let reply = fetch_bytes(&format!("{base}/api/engine")).await?;
     let reply: serde_json::Value = serde_json::from_slice(&reply).ok()?;
     let kind = reply["kind"].as_str()?.to_owned();
     paths::vfs::put("/web-engine/engine.json", serde_json::to_vec(&reply["info"]).ok()?);
-    paths::vfs::put("/web-engine/defaults.json", fetch_bytes("/api/defaults").await?);
-    let tgz = fetch_bytes("/profiles.tar.gz").await?;
+    paths::vfs::put("/web-engine/defaults.json", fetch_bytes(&format!("{base}/api/defaults")).await?);
+    let tgz = fetch_bytes(&format!("{base}/profiles.tar.gz")).await?;
     let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(tgz.as_slice()));
     for entry in archive.entries().ok()? {
         let mut entry = entry.ok()?;

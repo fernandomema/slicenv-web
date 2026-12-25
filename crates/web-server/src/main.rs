@@ -27,6 +27,9 @@ struct Args {
     bind: String,
     scratch: PathBuf,
     token: Option<String>,
+    base_path: String,
+    trust_forward_auth: bool,
+    proxy_secret: Option<String>,
     max_upload: u64,
     timeout: std::time::Duration,
     data_dir: PathBuf,
@@ -46,6 +49,9 @@ fn parse_args() -> Result<Args> {
         bind: "127.0.0.1".into(),
         scratch: "/tmp/slicenv-web-work".into(),
         // Env var rather than a flag value only, so the token stays out of `ps`.
+        base_path: String::new(),
+        trust_forward_auth: false,
+        proxy_secret: std::env::var("SLICENV_PROXY_SECRET").ok().filter(|t| !t.is_empty()),
         token: std::env::var("SLICENV_WEB_TOKEN").ok().filter(|t| !t.is_empty()),
         max_upload: 200 << 20,
         timeout: std::time::Duration::from_secs(900),
@@ -74,6 +80,9 @@ fn parse_args() -> Result<Args> {
             "--scratch" => a.scratch = value()?.into(),
             "--data-dir" => a.data_dir = value()?.into(),
             "--max-upload-mb" => a.max_upload = value()?.parse::<u64>()? << 20,
+            "--base-path" => a.base_path = format!("/{}", value()?.trim_matches('/')).trim_end_matches('/').to_owned(),
+            "--trust-forward-auth" => a.trust_forward_auth = true,
+            "--proxy-secret" => a.proxy_secret = Some(value()?),
             "--legacy-http-gateway" => a.legacy_gateway = true,
             "--allow-studio-session" => a.allow_studio_session = true,
             "--allow-plugin-download" => a.allow_plugin_download = true,
@@ -81,7 +90,10 @@ fn parse_args() -> Result<Args> {
             other => bail!("unknown flag {other}"),
         }
     }
-    if a.bind != "127.0.0.1" && a.token.is_none() {
+    if a.trust_forward_auth && a.bind != "127.0.0.1" && a.proxy_secret.is_none() {
+        bail!("--trust-forward-auth on a non-loopback bind needs --proxy-secret / SLICENV_PROXY_SECRET (the proxy adds it as X-Proxy-Secret)");
+    }
+    if a.bind != "127.0.0.1" && a.token.is_none() && !a.trust_forward_auth {
         bail!("binding to {} needs SLICENV_WEB_TOKEN (the API runs an engine on uploads)", a.bind);
     }
     if a.engine.as_os_str().is_empty() || a.profiles.as_os_str().is_empty() {
@@ -187,8 +199,8 @@ impl Backend {
     }
 }
 
-fn handle_cloud(cloud: &Backend, mut req: Request, max_upload: u64) {
-    let url = req.url().to_owned();
+fn handle_cloud(cloud: &Backend, mut req: Request, url: &str, max_upload: u64) {
+    let url = url.to_owned();
     let path = url.split('?').next().unwrap_or("").to_owned();
     let mut body = Vec::new();
     if req.method() == &Method::Post && req.as_reader().take(max_upload + 1).read_to_end(&mut body).is_err() || body.len() as u64 > max_upload {
@@ -237,19 +249,40 @@ fn handle_cloud(cloud: &Backend, mut req: Request, max_upload: u64) {
     }
 }
 
-fn authorized(req: &Request, token: Option<&str>) -> bool {
-    let Some(token) = token else { return true };
-    req.headers().iter().any(|h| {
-        h.field.equiv("Authorization") && h.value.as_str() == format!("Bearer {token}")
-    })
+/// Constant-time comparison so a secret cannot be guessed byte by byte from response times.
+fn ct_eq(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// Own Bearer token (local use) or, with `--trust-forward-auth`, the shared header the reverse proxy adds
+/// after its forwardAuth succeeded (`X-Proxy-Secret`; no secret configured means loopback only).
+fn authorized(req: &Request, args: &Args) -> bool {
+    let value = |name: &'static str| req.headers().iter().find(|h| h.field.equiv(name)).map(|h| h.value.as_str().to_owned());
+    if args.trust_forward_auth {
+        return match &args.proxy_secret {
+            Some(secret) => value("X-Proxy-Secret").is_some_and(|v| ct_eq(&v, secret)),
+            None => true,
+        };
+    }
+    match &args.token {
+        Some(token) => value("Authorization").is_some_and(|v| ct_eq(&v, &format!("Bearer {token}"))),
+        None => true,
+    }
 }
 
 fn header(name: &str, value: &str) -> Header {
     Header::from_bytes(name.as_bytes(), value.as_bytes()).unwrap()
 }
 
+/// Minimal safe headers (the app is same-origin only: no CORS is ever sent).
+fn secure<R: std::io::Read>(r: Response<R>) -> Response<R> {
+    r.with_header(header("X-Content-Type-Options", "nosniff")).with_header(header("Referrer-Policy", "no-referrer")).with_header(header("X-Frame-Options", "SAMEORIGIN"))
+}
+
+const CSP: &str = "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; frame-ancestors 'self'; base-uri 'self'; form-action 'self'";
+
 fn respond(req: Request, code: u16, ctype: &str, body: Vec<u8>) {
-    let _ = req.respond(Response::from_data(body).with_status_code(code).with_header(header("Content-Type", ctype)));
+    let _ = req.respond(secure(Response::from_data(body).with_status_code(code).with_header(header("Content-Type", ctype))));
 }
 
 fn static_file(www: &Path, url: &str) -> Option<(Vec<u8>, &'static str)> {
@@ -302,7 +335,22 @@ fn main() -> Result<()> {
     let server = Server::http(format!("{}:{}", args.bind, args.port)).map_err(|e| anyhow::anyhow!("{e}"))?;
     println!("http://{}:{}/", args.bind, args.port);
     for mut req in server.incoming_requests() {
-        let url = req.url().to_owned();
+        let mut url = req.url().to_owned();
+        // Behind a path-prefix proxy (with or without stripping): drop the prefix; root access still works.
+        if !args.base_path.is_empty()
+            && let Some(rest) = url.strip_prefix(&args.base_path)
+            && (rest.is_empty() || rest.starts_with('/') || rest.starts_with('?'))
+        {
+            url = if rest.starts_with('/') { rest.to_owned() } else { format!("/{rest}") };
+        }
+        if url.split('?').next() == Some("/healthz") {
+            respond(req, 200, "text/plain", b"ok".to_vec());
+            continue;
+        }
+        if args.trust_forward_auth && !authorized(&req, &args) {
+            respond(req, 403, "text/plain", b"forbidden".to_vec());
+            continue;
+        }
         if !url.starts_with("/assets/") && !url.starts_with("/pkg/") {
             eprintln!("{} {url}", req.method());
         }
@@ -311,7 +359,7 @@ fn main() -> Result<()> {
             (Method::Get, "/api/defaults") => respond(req, 200, "application/json", defaults.clone()),
             (Method::Get, "/profiles.tar.gz") => respond(req, 200, "application/gzip", profiles.clone()),
             (Method::Post, "/api/slice") => {
-                if !authorized(&req, args.token.as_deref()) {
+                if !authorized(&req, &args) {
                     respond(req, 401, "text/plain", b"missing or wrong bearer token".to_vec());
                     continue;
                 }
@@ -353,16 +401,20 @@ fn main() -> Result<()> {
                 let _ = std::fs::remove_dir_all(&scratch);
             }
             (_, p) if p.starts_with("/api/cloud/") => {
-                if !authorized(&req, args.token.as_deref()) {
+                if !authorized(&req, &args) {
                     respond(req, 401, "text/plain", b"missing or wrong bearer token".to_vec());
                     continue;
                 }
-                handle_cloud(&cloud, req, args.max_upload);
+                handle_cloud(&cloud, req, &url, args.max_upload);
             }
             (Method::Get, _) => match static_file(&args.www, &url) {
                 Some((bytes, ctype)) => {
                     // Rebuilt wasm must show up on reload.
-                    let _ = req.respond(Response::from_data(bytes).with_header(header("Content-Type", ctype)).with_header(header("Cache-Control", "no-cache")));
+                    let mut r = secure(Response::from_data(bytes).with_header(header("Content-Type", ctype)).with_header(header("Cache-Control", "no-cache")));
+                    if ctype.starts_with("text/html") {
+                        r = r.with_header(header("Content-Security-Policy", CSP));
+                    }
+                    let _ = req.respond(r);
                 }
                 None => respond(req, 404, "text/plain", b"not found".to_vec()),
             },

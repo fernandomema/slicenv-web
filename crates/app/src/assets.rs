@@ -76,7 +76,7 @@ fn all_assets() -> gpui_kit_assets::AllAssets {
 fn all_assets() -> &'static gpui_kit_assets::AllAssets {
     static ALL: std::sync::LazyLock<gpui_kit_assets::AllAssets> = std::sync::LazyLock::new(|| {
         let origin = web_sys::window().and_then(|w| w.location().origin().ok()).unwrap_or_default();
-        gpui_kit_assets::AllAssets::new(origin)
+        gpui_kit_assets::AllAssets::new(format!("{origin}{}", crate::web_download::web_base()))
     });
     &ALL
 }
