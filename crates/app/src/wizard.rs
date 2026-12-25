@@ -2676,6 +2676,12 @@ fn filament_step(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Works
 
 fn connection_step(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) -> AnyElement {
     let z = zed();
+    // Browser: no LAN, no plugin; printing goes through the gateway panel after slicing.
+    if cfg!(target_arch = "wasm32") {
+        return div()
+            .child(note(IconName::Info, z.text_muted, tr(crate::web_download::WEB_CLOUD_NOTE)))
+            .into_any_element();
+    }
     let Some(w) = &ws.wizard else {
         return div().into_any_element();
     };
@@ -3099,6 +3105,9 @@ fn cloud_form(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
                     .child(ui::spinner("wizard-cloud-check"))
                     .child(muted("Перевіряю плагін і вхід Bambu…")),
             );
+        }
+        CloudStage::UnsupportedOs if cfg!(target_arch = "wasm32") => {
+            body = body.child(note(IconName::Info, z.text_muted, tr(crate::web_download::WEB_CLOUD_NOTE)));
         }
         CloudStage::UnsupportedOs => {
             body = body

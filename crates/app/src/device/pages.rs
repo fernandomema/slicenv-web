@@ -148,7 +148,9 @@ pub(super) fn main_pane(
         // тут не дублюється — він у рядку внизу доку.
         (_, None) => {
             let found = cloud.lan.found.len() + cloud.klipper.found.len();
-            let text = if found > 0 {
+            let text = if cfg!(target_arch = "wasm32") {
+                tr(crate::web_download::WEB_CLOUD_NOTE)
+            } else if found > 0 {
                 crate::tr_format!("У мережі знайдено принтерів: {found}. Додайте свій — у локальній мережі, через Bambu Cloud або Klipper.")
             } else {
                 tr("Додайте принтер у локальній мережі, через Bambu Cloud або Klipper. Нарізка й експорт G-code працюють і без нього.")
@@ -157,11 +159,21 @@ pub(super) fn main_pane(
                 IconName::Printer,
                 "Принтер ще не під’єднано",
                 text,
-                vec![
-                    ui::accent_button("device-empty-add", IconName::Plus, "Додати принтер", true)
-                        .on_click(cx.listener(|ws, _, window, cx| ws.open_add_printer(window, cx)))
-                        .into_any_element(),
-                ],
+                if cfg!(target_arch = "wasm32") {
+                    // no LAN/Klipper/plug-in printers in the browser: only the gateway sign-in
+                    vec![ui::accent_button("device-web-login", IconName::Cloud, "Увійти в Bambu Cloud", true)
+                        .on_click(|_, _, _| {
+                            #[cfg(target_arch = "wasm32")]
+                            crate::web_download::open_cloud_login();
+                        })
+                        .into_any_element()]
+                } else {
+                    vec![
+                        ui::accent_button("device-empty-add", IconName::Plus, "Додати принтер", true)
+                            .on_click(cx.listener(|ws, _, window, cx| ws.open_add_printer(window, cx)))
+                            .into_any_element(),
+                    ]
+                },
             )
             .into_any_element()
         }

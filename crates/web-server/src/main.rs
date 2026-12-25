@@ -265,7 +265,10 @@ fn main() -> Result<()> {
                 handle_cloud(&cloud, req, args.max_upload);
             }
             (Method::Get, _) => match static_file(&args.www, &url) {
-                Some((bytes, ctype)) => respond(req, 200, ctype, bytes),
+                Some((bytes, ctype)) => {
+                    // Rebuilt wasm must show up on reload.
+                    let _ = req.respond(Response::from_data(bytes).with_header(header("Content-Type", ctype)).with_header(header("Cache-Control", "no-cache")));
+                }
                 None => respond(req, 404, "text/plain", b"not found".to_vec()),
             },
             _ => respond(req, 405, "text/plain", b"method not allowed".to_vec()),

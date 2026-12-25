@@ -2526,5 +2526,7 @@
   "Ширина лінії скелета": "Skeleton line width",
   "Ширина лінії оболонки": "Skin line width",
   "Глибина оболонки": "Skin infill depth",
-  "Глибина фіксації заповнення": "Infill lock depth"
+  "Глибина фіксації заповнення": "Infill lock depth",
+  "У браузері друк на принтер — після нарізки: натисни «Надіслати на друк» і увійди в Bambu Cloud (код з пошти або токен). Лише Bambu Cloud, без LAN-режиму.": "In the browser, printing happens after slicing: press “Send to printer” and sign in to Bambu Cloud there (e-mail code or token). Bambu Cloud only, no LAN mode.",
+  "у браузері — через кнопку «Надіслати на друк» після нарізки": "in the browser: use “Send to printer” after slicing"
 }

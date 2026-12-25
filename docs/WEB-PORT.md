@@ -145,3 +145,16 @@ Unit tests cover the message shape and the S3 URL conversion.
    Read AMS, map filaments, Send. Watch the "printer reply".
 3. Unverified against the real cloud: field names (`bed_leveling` vs `bed_levelling`), the config-only
    3MF, the exact task/ID fields, `x-bbl-client-*` header values and signing acceptance.
+
+## Web build: wizard and devices screens
+
+- Welcome wizard, Connection step, Devices empty state and the dock's "Bambu Cloud" row no longer show
+  "Bambu Cloud is not supported on this OS" / LAN discovery / "Go online". They show one note: print
+  from the browser with "Send to printer" after slicing, Bambu Cloud only. The Devices screen has a
+  "Sign in to Bambu Cloud" button that opens the same gateway panel without a job.
+- The wizard completes with no account or printer (printer models can be ticked in its Printer step),
+  and stays closed after a reload (verified from a clean IndexedDB: `/?reset` forgets saved state).
+- Left as is: the wizard's Network step text still lists LAN/Klipper under "works without the internet",
+  and the "+" in the printers dock still opens the desktop add-printer dialog (LAN/Klipper).
+- The server sends `Cache-Control: no-cache` for static files, so a rebuilt wasm shows on reload
+  (needs the new server binary; an already running older server keeps the old headers).

@@ -81,3 +81,17 @@ pub fn open_cloud_print(path: &Path, plate: u32, name: &str) -> bool {
     );
     f.apply(&wasm_bindgen::JsValue::NULL, &args).is_ok()
 }
+
+/// Shown instead of "Bambu Cloud is not supported on this OS" in the browser build.
+pub const WEB_CLOUD_NOTE: &str = "У браузері друк на принтер — після нарізки: натисни «Надіслати на друк» і увійди в Bambu Cloud (код з пошти або токен). Лише Bambu Cloud, без LAN-режиму.";
+
+/// Opens the gateway panel without a job (sign in / see printers).
+#[cfg(target_arch = "wasm32")]
+pub fn open_cloud_login() {
+    if let Some(w) = web_sys::window()
+        && let Ok(f) = js_sys::Reflect::get(&w, &"slicenvLogin".into())
+        && let Ok(f) = f.dyn_into::<js_sys::Function>()
+    {
+        let _ = f.call0(&wasm_bindgen::JsValue::NULL);
+    }
+}

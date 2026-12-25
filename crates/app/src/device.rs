@@ -641,7 +641,8 @@ fn setup_phase() -> Result<Options, source::Phase> {
         return Err(source::Phase::Offline);
     }
     if !cloud::OS_SUPPORTED {
-        return Err(source::Phase::Failed(cloud::UNSUPPORTED_OS.into()));
+        let text = if cfg!(target_arch = "wasm32") { crate::web_download::WEB_CLOUD_NOTE } else { cloud::UNSUPPORTED_OS };
+        return Err(source::Phase::Failed(text.into()));
     }
     // Відкритий плагін без хмари (block_cloud = 1): з’єднуватися нема з чим — стан і друк
     // ідуть по LAN. Чекаємо Reconnect (увімкнули хмару) або зміну налаштування.
@@ -1087,7 +1088,8 @@ fn session(
 /// Плагін і сесія для хмари (`cloud::setup`): керований плагін → Bambu Studio → OrcaSlicer;
 /// сесія власна → Bambu Studio → OrcaSlicer (чужі — лише копією). Помилки — текст для людини.
 fn cloud_options() -> anyhow::Result<Options> {
-    anyhow::ensure!(cloud::OS_SUPPORTED, "{}", crate::i18n::tr(cloud::UNSUPPORTED_OS));
+    let unsupported = if cfg!(target_arch = "wasm32") { crate::web_download::WEB_CLOUD_NOTE } else { cloud::UNSUPPORTED_OS };
+    anyhow::ensure!(cloud::OS_SUPPORTED, "{}", crate::i18n::tr(unsupported));
     match cloud::setup() {
         cloud::CloudSetup::Ready { plugin, session } => Ok(Options::for_session(&plugin, &session)),
         cloud::CloudSetup::NoPlugin => anyhow::bail!(
@@ -2122,7 +2124,11 @@ fn cloud_source_row(cloud: &CloudState, cx: &mut Context<Workspace>) -> gpui::An
         .count();
     // Назва й стан — двома рядками, дія — під ними: у вузькій колонці кнопка праворуч
     // стискала стан до трьох рядків.
-    let text = if phase.connected() && cloud.connected && count > 0 {
+    // Browser: the plug-in never exists, so no "offline / go online"; point to the print panel.
+    let web = cfg!(target_arch = "wasm32");
+    let text = if web {
+        tr("у браузері — через кнопку «Надіслати на друк» після нарізки")
+    } else if phase.connected() && cloud.connected && count > 0 {
         crate::tr_format!("підключено · {count}")
     } else {
         phase.text()
@@ -2156,7 +2162,7 @@ fn cloud_source_row(cloud: &CloudState, cx: &mut Context<Workspace>) -> gpui::An
                 .min_w_0()
                 .child(div().text_color(z.text).child("Bambu Cloud"))
                 .child(div().whitespace_normal().child(text))
-                .children(phase.action().map(|action| {
+                .children(phase.action().filter(|_| !web).map(|action| {
                     div().flex().pt(px(4.)).child(
                         ui::ghost_button("cloud-source-action", None, action.label())
                             .text_xs()

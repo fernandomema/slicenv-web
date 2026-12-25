@@ -39,13 +39,13 @@
     let printers = [];
     try { printers = await api("printers"); } catch (e) { return (body.innerHTML = "<p>" + esc(e.message) + "</p>"); }
     const fil = JSON.parse(job.filaments || "[]");
-    body.innerHTML = `<p>Plate ${job.plate}: <b>${esc(job.name)}</b></p>
+    body.innerHTML = `${job.bytes ? `<p>Plate ${job.plate}: <b>${esc(job.name)}</b></p>` : "<p>Signed in. Slice a plate, then use Send to printer.</p>"}
       <select id="pr">${printers.map((p) => `<option value="${esc(p.id)}">${esc(p.name)} ${p.online ? "" : "(offline)"}</option>`).join("")}</select>
       <button id="am">Read AMS</button> <button id="lo">Log out</button><div id="slots"></div>
       <label><input type="checkbox" id="tl"> timelapse</label>
       <label><input type="checkbox" id="bl" checked> bed leveling</label>
       <label><input type="checkbox" id="fc" checked> flow calibration</label><br>
-      <button id="go">Send print</button><p id="cp-msg"></p>`;
+      ${job.bytes ? '<button id="go">Send print</button>' : ""}<p id="cp-msg"></p>`;
     let slots = [];
     body.querySelector("#lo").onclick = async () => { await api("logout", { method: "POST" }); render(); };
     body.querySelector("#am").onclick = async () => {
@@ -59,7 +59,7 @@
         msg("");
       } catch (e) { msg(e.message); }
     };
-    body.querySelector("#go").onclick = async () => {
+    if (body.querySelector("#go")) body.querySelector("#go").onclick = async () => {
       const dev = body.querySelector("#pr").value;
       const map = [];
       body.querySelectorAll("#slots select").forEach((s) => { map[+fil[+s.dataset.i].id - 1] = +s.value; });
@@ -73,6 +73,7 @@
       } catch (e) { msg(e.message); }
     };
   }
+  window.slicenvLogin = () => { job = { bytes: null, plate: 0, name: "", filaments: "[]" }; el.style.display = "flex"; render(); };
   window.slicenvPrint = (bytes, plate, name, filaments) => { job = { bytes, plate, name, filaments }; el.style.display = "flex"; render(); };
 })();
 </script>
@@ -84,6 +85,8 @@
     r.onsuccess = () => ok(r.result);
     r.onerror = () => err(r.error);
   });
+  // ?reset forgets the saved settings (wizard, presets) before the app starts.
+  if (new URLSearchParams(location.search).has("reset")) indexedDB.deleteDatabase("slicenv");
   window.slicenvStore = {
     load: () => idb().then((db) => new Promise((ok) => {
       const q = db.transaction("fs").objectStore("fs").get("blob");
