@@ -1,0 +1,7 @@
+target
+target-web
+.git
+crates/app/www/pkg
+crates/app/www/assets
+dist
+**/*.log

@@ -1,0 +1,55 @@
+# Example for the Traefik / Dokploy host (print.servitimo.net). Nothing here is applied automatically.
+# One instance only: the plugin session in /data belongs to ONE Bambu account.
+name: slicenv-web
+
+services:
+  slicenv:
+    container_name: slicenv-web
+    image: slicenv-web:latest            # build it in CI / elsewhere and push it; see deploy/README.md
+    restart: unless-stopped
+    mem_limit: 2g
+    memswap_limit: 2g
+    cpus: 1.5
+    pids_limit: 1024
+    read_only: false                      # the engine writes under $HOME; /tmp/slicenv is its scratch
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    environment:
+      TZ: Europe/Madrid
+      SLICENV_PROXY_SECRET: ${SLICENV_PROXY_SECRET:?}   # also configured in the Traefik middleware below
+      # Optional, see deploy/README.md section "Token del CRM":
+      # CRM_INTERNAL_SECRET: ${CRM_INTERNAL_SECRET}
+    command:
+      - --base-path=/slicer
+      - --trust-forward-auth
+      # - --allow-plugin-download          # first start only, once the user approves downloading Bambu's plugin
+      # - --crm-token-url=http://web-xavv45:3000/api/internal/bambu-token
+    volumes:
+      - slicenv-data:/data                # plugin, Bambu session (0600), settings
+    networks:
+      - dokploy-network
+    labels:
+      traefik.enable: 'true'
+      traefik.docker.network: dokploy-network
+      traefik.http.routers.slicenv.rule: Host(`print.servitimo.net`) && (Path(`/slicer`) || PathPrefix(`/slicer/`))
+      traefik.http.routers.slicenv.entrypoints: websecure
+      traefik.http.routers.slicenv.tls: 'true'
+      traefik.http.routers.slicenv.tls.certresolver: letsencrypt
+      traefik.http.routers.slicenv.priority: '1000'      # beat the CRM router (Host without path)
+      traefik.http.routers.slicenv.middlewares: slicenv-auth,slicenv-secret
+      traefik.http.routers.slicenv.service: slicenv
+      traefik.http.services.slicenv.loadbalancer.server.port: '8080'
+      # The server understands the /slicer prefix itself: no stripprefix.
+      # Only a CRM session gets through (same forwardAuth as /studio).
+      traefik.http.middlewares.slicenv-auth.forwardauth.address: http://web-xavv45:3000/api/studio/auth
+      traefik.http.middlewares.slicenv-auth.forwardauth.authRequestHeaders: Cookie
+      # Shared header: the server refuses requests that did not come through this router.
+      traefik.http.middlewares.slicenv-secret.headers.customrequestheaders.X-Proxy-Secret: ${SLICENV_PROXY_SECRET:?}
+
+networks:
+  dokploy-network:
+    external: true
+
+volumes:
+  slicenv-data:
