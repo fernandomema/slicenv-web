@@ -113,6 +113,9 @@ pub(crate) fn installed() -> Vec<Engine> {
             result.push(engine);
         }
     }
+    // Browser: the slicing server's engine is the only one (`/api/engine`), whatever else a state held.
+    #[cfg(target_arch = "wasm32")]
+    result.retain(|e| e.path.starts_with("/web-engine"));
     result.sort_by(|a, b| (a.kind.name(), &a.path).cmp(&(b.kind.name(), &b.path)));
     result
 }
@@ -1053,6 +1056,15 @@ impl Workspace {
 
     /// Що запропонувати головною дією, коли рушій падає навіть у сумісному режимі.
     pub(crate) fn crash_fallback(&self) -> Option<SliceFallback> {
+        // Browser: there is no other engine to switch to or install.
+        #[cfg(target_arch = "wasm32")]
+        return None;
+        #[cfg(not(target_arch = "wasm32"))]
+        self.crash_fallback_native()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn crash_fallback_native(&self) -> Option<SliceFallback> {
         let current = self.engine.as_ref()?;
         let candidates = installed_with_versions();
         if let Some((engine, version)) = alternative_engine(current, &self.engine_label, &candidates) {

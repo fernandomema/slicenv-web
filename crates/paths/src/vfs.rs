@@ -34,6 +34,13 @@ pub fn generation() -> u64 {
 fn persistent(p: &Path) -> bool {
     !["/web-engine", "/tmp", "/download", "/upload"].iter().any(|x| p.starts_with(x))
         && !p.components().any(|c| c.as_os_str() == ".cache")
+        && !engine_state(p)
+}
+
+/// Engine selection and installs belong to the server (`/api/engine`), never to a browser or an account:
+/// neither saved nor restored, so an old state cannot bring back an engine this server does not have.
+fn engine_state(p: &Path) -> bool {
+    p.file_name().is_some_and(|n| n == "engines.json") || p.components().any(|c| c.as_os_str() == "engines")
 }
 
 fn encode(keep: impl Fn(&Path, &[u8]) -> bool) -> Vec<u8> {
@@ -77,7 +84,9 @@ pub fn restore(mut data: &[u8]) {
         if data.len() < 12 + n + len {
             return;
         }
-        put(name, data[12 + n..12 + n + len].to_vec());
+        if persistent(Path::new(&name)) {
+            put(name, data[12 + n..12 + n + len].to_vec());
+        }
         data = &data[12 + n + len..];
     }
 }
@@ -515,5 +524,25 @@ mod tests {
         assert!(is_dir("/q/r"));
         remove_dir_all("/q").unwrap();
         assert!(!exists("/q/r"));
+    }
+
+    #[test]
+    fn engine_selection_is_neither_saved_nor_restored() {
+        put("/home/u/.config/slicenv/engines.json", b"{\"active\":{\"kind\":\"orca\"}}".to_vec());
+        put("/home/u/.local/share/slicenv/engines/orca/1/x", b"x".to_vec());
+        put("/home/u/.config/slicenv/preferences.json", b"{}".to_vec());
+        let blob = snapshot();
+        let text = String::from_utf8_lossy(&blob).into_owned();
+        assert!(text.contains("preferences.json") && !text.contains("engines"));
+        // A blob saved by an older build that did carry the files.
+        let mut old = Vec::new();
+        for (name, body) in [("/o/engines.json", &b"{}"[..]), ("/o/engines/orca/y", b"y"), ("/o/keep.json", b"k")] {
+            old.extend((name.len() as u32).to_le_bytes());
+            old.extend(name.as_bytes());
+            old.extend((body.len() as u64).to_le_bytes());
+            old.extend(body);
+        }
+        restore(&old);
+        assert!(!exists("/o/engines.json") && !exists("/o/engines/orca/y") && is_file("/o/keep.json"));
     }
 }

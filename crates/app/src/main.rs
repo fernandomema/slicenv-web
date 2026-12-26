@@ -322,6 +322,11 @@ async fn web_install_remote_engine() -> Option<()> {
     };
     let binary = format!("/web-engine/bin/{kind}");
     paths::vfs::put(&binary, b"remote".to_vec());
+    // The server's engine is the only one: write the selection fresh, whatever an old state said.
+    let _ = paths::vfs::put(
+        paths::config_dir().join("engines.json"),
+        serde_json::to_vec(&serde_json::json!({"active": {"kind": kind, "path": binary}})).ok()?,
+    );
     paths::set_var(engine_var, binary);
     paths::set_var(root_var, "/web-engine/profiles");
     Some(())
