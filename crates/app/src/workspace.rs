@@ -1276,6 +1276,21 @@ impl Workspace {
                     if let Some(note) = out.compatibility_note {
                         this.toast(ToastKind::Info, crate::i18n::tr(note), cx);
                     }
+                    // Opened from the CRM: tell it the grams the engine really uses per filament.
+                    #[cfg(target_arch = "wasm32")]
+                    if let Some((job, token)) = crate::web_crm::origin_of(this.path.as_deref()) {
+                        let gcode_3mf = out.gcode_3mf.clone();
+                        cx.spawn(async move |this, cx| {
+                            let sent = crate::web_crm::report(job, token, gcode_3mf, plate).await;
+                            this.update(cx, |ws, cx| match sent {
+                                Ok(Some((g, n))) => ws.toast(ToastKind::Info, crate::tr_format!("Грами надіслано в CRM: {:.1} г ({} філаментів)", g, n), cx),
+                                Ok(None) => {}
+                                Err(e) => ws.toast(ToastKind::Warning, crate::tr_format!("CRM: {}", e), cx),
+                            })
+                            .ok();
+                        })
+                        .detach();
+                    }
                     let minutes = out.print_time.as_secs() / 60;
                     // Одне сповіщення: підсумок і число попереджень рушія; самі попередження
                     // (і підстановки значень) — у зауваженнях, «Показати» їх відкриває.

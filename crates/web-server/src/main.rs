@@ -10,6 +10,7 @@ use std::{
 };
 
 mod bambu;
+mod crmjob;
 mod dav;
 mod state;
 mod thumbs;
@@ -318,6 +319,23 @@ fn handle_library(dav: Option<&dav::Dav>, mut req: Request, url: &str, max_uploa
     }
 }
 
+/// `POST /api/crm/job-result` (see `crmjob.rs`).
+fn handle_job_result(req: Request, crm: Option<&(String, String)>) {
+    let mut req = req;
+    let Some((url, secret)) = crm else {
+        return respond(req, 404, "application/json", br#"{"error":"the CRM is not configured"}"#.to_vec());
+    };
+    let mut body = Vec::new();
+    if req.as_reader().take(16 << 10).read_to_end(&mut body).is_err() {
+        return respond(req, 400, "application/json", br#"{"error":"bad body"}"#.to_vec());
+    }
+    let reply = crmjob::validate(&body).map_err(|e| (400, e.to_owned())).and_then(|p| crmjob::forward(url, secret, &p));
+    match reply {
+        Ok(v) => respond(req, 200, "application/json", v.to_string().into_bytes()),
+        Err((code, e)) => respond(req, code, "application/json", serde_json::json!({"error": e}).to_string().into_bytes()),
+    }
+}
+
 /// Settings sync user: `X-CRM-User` only when the proxy proved itself with `X-Proxy-Secret`; otherwise `local`.
 fn state_user(req: &Request, args: &Args) -> Option<String> {
     let value = |name: &'static str| req.headers().iter().find(|h| h.field.equiv(name)).map(|h| h.value.as_str().to_owned());
@@ -461,6 +479,7 @@ fn main() -> Result<()> {
     // The CRM's WebDAV library: needs the same internal secret as the Bambu token (never sent to the browser).
     let dav_url = args.crm_dav_token_url.clone().or_else(|| args.crm_token_url.as_ref().map(|u| u.replacen("bambu-token", "dav-token", 1)));
     let dav = dav_url.zip(std::env::var("CRM_INTERNAL_SECRET").ok().filter(|s| !s.is_empty())).map(|(url, secret)| dav::Dav::new(url, secret));
+    let job_result = args.crm_token_url.as_deref().and_then(crmjob::endpoint).zip(std::env::var("CRM_INTERNAL_SECRET").ok().filter(|s| !s.is_empty()));
     let server = Server::http(format!("{}:{}", args.bind, args.port)).map_err(|e| anyhow::anyhow!("{e}"))?;
     println!("http://{}:{}/", args.bind, args.port);
     for mut req in server.incoming_requests() {
@@ -538,6 +557,13 @@ fn main() -> Result<()> {
                     continue;
                 }
                 handle_library(dav.as_ref(), req, &url, args.max_upload);
+            }
+            (Method::Post, "/api/crm/job-result") => {
+                if !authorized(&req, &args) {
+                    respond(req, 401, "text/plain", b"missing or wrong bearer token".to_vec());
+                    continue;
+                }
+                handle_job_result(req, job_result.as_ref());
             }
             (Method::Get | Method::Put, "/api/state") => {
                 if !authorized(&req, &args) {

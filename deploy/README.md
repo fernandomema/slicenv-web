@@ -45,3 +45,7 @@ enviar junto a `X-Proxy-Secret`; sin ella (o sin secreto) se usa `local`. Detall
 ## Biblioteca del CRM (WebDAV)
 
 Con `CRM_INTERNAL_SECRET` y `SLICENV_CRM_DAV_TOKEN_URL` (o `--crm-token-url`, de donde se deriva `.../dav-token`) el panel de biblioteca lista `Biblioteca/` y `Pedidos/` del CRM. El servidor hace de cliente WebDAV (renueva el token solo) y expone `GET /api/library/{status,tree,file?path=}` y `PUT /api/library/file?path=`; el navegador nunca ve el token. Guardar sube una version al origen (`Biblioteca/<modelo>/...`) o a `Biblioteca/_nuevo/` si el proyecto es nuevo; `Pedidos/` es solo lectura y `versiones/` no se lista ni se escribe.
+
+## Gramos reales al CRM
+
+Un proyecto abierto con `?open=/api/dl/<job>/<token>/<nombre>.3mf` recuerda ese origen; tras laminar, la web envia a `POST /api/crm/job-result` los gramos por filamento usado (`slice_info.config`, con torre y purga) y el servidor los reenvia a `<base de --crm-token-url>/job-result` con `CRM_INTERNAL_SECRET`. Valida job (uuid), token (hex) y gramos (0-20000, max 32). Si se guarda en otra ruta, el origen se pierde.

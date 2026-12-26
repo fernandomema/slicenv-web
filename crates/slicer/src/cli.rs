@@ -1013,6 +1013,47 @@ fn finite_nonnegative(value: Option<f64>) -> Option<f64> {
     value.filter(|number| number.is_finite() && *number >= 0.0)
 }
 
+/// Grams per used filament (`<filament used_g=..>`) of `plate` in a sliced `.gcode.3mf`, in file order.
+/// These are the engine's totals: they include the prime tower and the purge.
+pub fn plate_filament_grams(path: &std::path::Path, plate: u32) -> Result<Vec<f64>> {
+    let mut archive = zip::ZipArchive::new(fs::File::open(path)?)?;
+    let mut xml = String::new();
+    std::io::Read::read_to_string(&mut archive.by_name("Metadata/slice_info.config")?, &mut xml)?;
+    Ok(filament_grams_of(&xml, plate))
+}
+
+fn filament_grams_of(xml: &str, plate: u32) -> Vec<f64> {
+    use quick_xml::events::Event;
+    let mut reader = quick_xml::Reader::from_str(xml);
+    let (mut index, mut grams, mut plates) = (None, Vec::new(), Vec::new());
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) => {
+                let attrs: Vec<(String, String)> = e
+                    .attributes()
+                    .with_checks(false)
+                    .flatten()
+                    .filter_map(|a| Some((a.key.as_ref().to_owned(), a.normalized_value(quick_xml::XmlVersion::Implicit1_0).ok()?.into_owned())))
+                    .collect();
+                let get = |k: &str| attrs.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+                match e.name().as_ref() {
+                    "metadata" if get("key") == Some("index") => index = get("value").and_then(|v| v.parse::<u32>().ok()),
+                    "filament" => {
+                        if let Some(g) = get("used_g").and_then(|v| v.parse::<f64>().ok()) {
+                            grams.push(g);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Ok(Event::End(ref e)) if e.name().as_ref() == "plate" => plates.push((index.take(), std::mem::take(&mut grams))),
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+    }
+    plates.into_iter().find(|(i, _)| *i == Some(plate)).map(|(_, g)| g).unwrap_or_default()
+}
+
 pub(crate) fn read_slice_info(
     path: &std::path::Path,
     requested_plate: u32,
@@ -1532,6 +1573,14 @@ Start processing gcode,  Resident memory: 333MB; Shared memory: 84MB; Private me
             fs::read_to_string(capture).unwrap(),
             "--debug\n4\n--load-settings\nmachine.json;process.json\n--load-filaments\nfilament.json\n--load-defaultfila\n--orient\n0\n--arrange\n1\n--slice\n3\n--outputdir\n.\n--export-3mf\npart-plate3.gcode.3mf\npart.stl\n"
         );
+    }
+
+    #[test]
+    fn grams_per_used_filament_of_the_requested_plate() {
+        let xml = r#"<config><plate><metadata key="index" value="1"/><filament id="2" used_g="6.84"/><filament id="5" used_g="10.83"/></plate><plate><metadata key="index" value="2"/><filament id="1" used_g="3"/></plate></config>"#;
+        assert_eq!(filament_grams_of(xml, 1), [6.84, 10.83]);
+        assert_eq!(filament_grams_of(xml, 2), [3.0]);
+        assert!(filament_grams_of(xml, 9).is_empty());
     }
 
     #[test]

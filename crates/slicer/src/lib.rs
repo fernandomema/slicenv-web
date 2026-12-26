@@ -10,6 +10,7 @@ mod presets;
 mod safe_mode;
 
 pub use cli::slice_with_engine_async;
+pub use cli::plate_filament_grams;
 pub use cli::{
     Cancelled, SliceCancellation, cancel_active_slice, slice_with_engine,
     slice_with_engine_cancellable,

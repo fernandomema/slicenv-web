@@ -2556,5 +2556,10 @@
   "El servidor no encuentra el plugin de red de Bambu Lab: instálalo en el servidor o actívalo con --allow-plugin-download.": "The server cannot find the Bambu Lab network plugin: install it on the server or enable --allow-plugin-download.",
   "El plugin de Bambu no se pudo cargar en el servidor:": "The Bambu plugin could not be loaded on the server:",
   "Використати сесію Bambu Studio цього комп’ютера": "Use the Bambu Studio session of this computer",
-  "Використати акаунт Bambu з CRM": "Use the Bambu account of the CRM"
+  "Використати акаунт Bambu з CRM": "Use the Bambu account of the CRM",
+  "Грами надіслано в CRM: {:.1} г ({} філаментів)": "Grams sent to the CRM: {:.1} g ({} filaments)",
+  "CRM: {}": "CRM: {}",
+  "Збережено в бібліотеку CRM: {}": "Saved to the CRM library: {}",
+  "Завантаження з бібліотеки…": "Downloading from the library…",
+  "У браузері теку вибрати не можна: бібліотека — це CRM (потрібен сервер із WebDAV), а власні файли додає «Відкрити».": "Folders cannot be picked in the browser: the library is the CRM's (needs a server with WebDAV); add your own files with Open."
 }

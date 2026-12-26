@@ -6,6 +6,7 @@ mod web_download;
 #[cfg(target_arch = "wasm32")]
 mod web_cloud;
 mod web_library;
+mod web_crm;
 mod assembly;
 mod boolean_cache;
 mod assets;
@@ -240,6 +241,7 @@ async fn web_open_from_url() -> Option<PathBuf> {
     let name = url.rsplit('/').next().unwrap_or("model");
     let path = PathBuf::from("/upload").join(name);
     paths::vfs::put(&path, bytes);
+    web_crm::remember(&url, &path);
     Some(path)
 }
 
