@@ -12,6 +12,7 @@ use std::{
 mod bambu;
 mod crmjob;
 mod dav;
+mod source;
 mod state;
 mod thumbs;
 mod legacy_cloud;
@@ -501,6 +502,17 @@ fn serve(mut req: Request, ctx: &Ctx) {
                         cancel.cancel();
                     }
                 })
+            };
+            let body = match source::attach_input(body, args.crm_token_url.as_deref(), args.max_upload) {
+                Ok(body) => body,
+                Err(e) => {
+                    drop(done_tx);
+                    let _ = watchdog.join();
+                    eprintln!("slice failed: {e:#}");
+                    let json = serde_json::json!({"error": format!("{e:#}")});
+                    respond(req, 502, "application/json", serde_json::to_vec(&json).unwrap_or_default());
+                    return;
+                }
             };
             let result = slicer::remote::serve_job(&engine, &body, &scratch, &cancel);
             drop(done_tx);

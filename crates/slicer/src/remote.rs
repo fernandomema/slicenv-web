@@ -34,6 +34,10 @@ pub struct JobMeta {
     pub output_name: String,
     pub printer_model_id: String,
     pub filament_colours: Vec<String>,
+    /// Instead of `input.3mf`: where the server fetches the unchanged model from (CRM path). A phone
+    /// cannot upload tens of MB before the proxy gives up (60 s by default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_url: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -52,7 +56,10 @@ fn zip_options() -> zip::write::SimpleFileOptions {
 
 /// Client side: zips the prepared job.
 pub(crate) fn pack(prepared: &Prepared) -> Result<Vec<u8>> {
+    let input = paths::fs::read(&prepared.request.input).with_context(|| prepared.request.input.display().to_string())?;
+    let input_url = source_url(&prepared.request.input, &input);
     let meta = JobMeta {
+        input_url: input_url.clone(),
         version: CONTRACT_VERSION,
         plate: prepared.request.plate,
         allow_newer_file: prepared.request.allow_newer_file,
@@ -67,11 +74,52 @@ pub(crate) fn pack(prepared: &Prepared) -> Result<Vec<u8>> {
         Ok(())
     };
     add("job.json", &serde_json::to_vec(&meta)?)?;
-    add("input.3mf", &paths::fs::read(&prepared.request.input).with_context(|| prepared.request.input.display().to_string())?)?;
+    if input_url.is_none() {
+        add("input.3mf", &input)?;
+    }
     for name in ["machine.json", "process.json", "filament.json"] {
         add(name, &paths::fs::read(prepared.work.join(name))?)?;
     }
     Ok(zip.finish()?.into_inner())
+}
+
+fn source_marker(path: &Path) -> std::path::PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".url");
+    name.into()
+}
+
+fn fingerprint(bytes: &[u8]) -> String {
+    use std::hash::{DefaultHasher, Hasher as _};
+    let mut h = DefaultHasher::new();
+    h.write(bytes);
+    format!("{}:{:x}", bytes.len(), h.finish())
+}
+
+/// Remembers that `path`, holding `bytes`, was downloaded from `url`.
+pub fn remember_source(path: &Path, url: &str, bytes: &[u8]) -> std::io::Result<()> {
+    paths::fs::write(source_marker(path), format!("{} {url}", fingerprint(bytes)))
+}
+
+/// The URL `path` came from, only while it still holds the downloaded bytes (not saved over).
+fn source_url(path: &Path, bytes: &[u8]) -> Option<String> {
+    let marker = String::from_utf8(paths::fs::read(source_marker(path)).ok()?).ok()?;
+    let (print, url) = marker.split_once(' ')?;
+    (print == fingerprint(bytes)).then(|| url.to_owned())
+}
+
+#[cfg(test)]
+mod source_tests {
+    use super::*;
+
+    #[test]
+    fn url_only_while_the_file_is_unchanged() {
+        let path = std::env::temp_dir().join(format!("slicenv-src-{}.3mf", std::process::id()));
+        remember_source(&path, "/api/open/a b", b"model").unwrap();
+        assert_eq!(source_url(&path, b"model").as_deref(), Some("/api/open/a b"));
+        assert_eq!(source_url(&path, b"edited"), None);
+        let _ = std::fs::remove_file(source_marker(&path));
+    }
 }
 
 fn read_entry(zip: &mut zip::ZipArchive<Cursor<&[u8]>>, name: &str) -> Result<Vec<u8>> {

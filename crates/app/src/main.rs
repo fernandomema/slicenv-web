@@ -240,6 +240,7 @@ async fn web_open_from_url() -> Option<PathBuf> {
     let bytes = fetch_bytes(&url).await?;
     let name = url.rsplit('/').next().unwrap_or("model");
     let path = PathBuf::from("/upload").join(name);
+    let _ = slicer::remote::remember_source(&path, &url, &bytes);
     paths::vfs::put(&path, bytes);
     web_crm::remember(&url, &path);
     Some(path)
