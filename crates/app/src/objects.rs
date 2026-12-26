@@ -1715,6 +1715,21 @@ impl Workspace {
     }
 
     /// Копія проєкту для запису у файл: стіл — поточного принтера.
+    /// Чи рівнозначний відкритий файл тому, що записав би Slicenv для нарізки.
+    pub(crate) fn can_send_original(&self, engine: slicer::EngineKind) -> bool {
+        let (Some(project), Some(path)) = (&self.project, &self.path) else {
+            return false;
+        };
+        original_is_enough(
+            self.edited,
+            engine == slicer::EngineKind::Bambu && project.from_bambu_studio(),
+            path,
+            self.plates.len(),
+            // Крок пластин у файлі рахується від столу: з іншим принтером кілька пластин роз’їдуться.
+            project.config.get("printable_area") == self.machine_printable_area().as_ref(),
+        )
+    }
+
     pub(crate) fn project_for_write(&self, mut project: project::Project) -> project::Project {
         if let Some(area) = self.machine_printable_area() {
             project.config.insert("printable_area".into(), area);
@@ -2075,5 +2090,26 @@ impl SliceInput {
         changes.sort_by_key(|a| a.to_string());
         changes.dedup();
         Ok((out, changes))
+    }
+}
+
+fn original_is_enough(edited: bool, bambu: bool, path: &std::path::Path, plates: usize, same_bed: bool) -> bool {
+    !edited && bambu && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("3mf")) && (plates <= 1 || same_bed)
+}
+
+#[cfg(test)]
+mod original_input_tests {
+    use super::original_is_enough;
+    use std::path::Path;
+
+    #[test]
+    fn original_only_when_nothing_would_differ() {
+        let file = Path::new("a.3mf");
+        assert!(original_is_enough(false, true, file, 1, false));
+        assert!(original_is_enough(false, true, file, 9, true));
+        assert!(!original_is_enough(false, true, file, 9, false));
+        assert!(!original_is_enough(true, true, file, 1, true));
+        assert!(!original_is_enough(false, false, file, 1, true));
+        assert!(!original_is_enough(false, true, Path::new("a.stl"), 1, true));
     }
 }

@@ -1228,6 +1228,11 @@ impl Workspace {
             path: self.path.clone(),
             settings_schema: self.settings_schema,
         };
+        // Браузер: незмінений 3MF іде на сервер як є. Перезапис великого проєкту (сотні МБ XML)
+        // у пам’яті вкладки телефон не витримує — система її вбиває ще до відправки.
+        if cfg!(target_arch = "wasm32") && self.can_send_original(engine.kind) {
+            snapshot.project = None;
+        }
         let overrides = self.preset_overrides();
         let cross_product =
             engine.kind == slicer::EngineKind::Orca && self.project_from_bambu_studio();

@@ -168,6 +168,8 @@ impl EarlyPreview {
     }
 }
 
+const MOBILE_PREVIEW_MAX: u64 = 8 << 20;
+
 impl Workspace {
     /// Розбирає G-code нарізаної пластини у фоні; `open` — потім відкрити «Перегляд»
     /// (інакше прев’ю лише готується, якщо ця сторінка не відкрита).
@@ -258,6 +260,11 @@ impl Workspace {
     }
 
     fn load_preview_with(&mut self, gcode: PathBuf, open: bool, early: bool, cx: &mut Context<Self>) {
+        // Телефон: розбір великого G-code і буфери шарів виштовхують вкладку з пам’яті.
+        if cfg!(target_arch = "wasm32") && self.is_narrow() && paths::fs::metadata(&gcode).is_ok_and(|m| m.len() > MOBILE_PREVIEW_MAX) {
+            self.toast(crate::widgets::ToastKind::Info, crate::i18n::tr("Нарізано. Перегляд шарів на телефоні вимкнено для великих моделей."), cx);
+            return;
+        }
         let device = self.renderer.device().clone();
         // Прев’ю належить цій нарізці: тій самій пластині й тому самому входу нарізки.
         self.spawn_job(
