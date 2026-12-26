@@ -1614,7 +1614,8 @@ pub fn render(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
     let viewport = window.viewport_size();
     let height = (f32::from(viewport.height) - 96.).clamp(460., 680.);
     let card_width = if scope == Scope::Full { CARD_WIDTH } else { CARD_WIDTH - RAIL_WIDTH };
-    let width = (f32::from(viewport.width) - 64.).min(card_width);
+    let narrow = ws.is_narrow();
+    let width = (f32::from(viewport.width) - if narrow { 16. } else { 64. }).min(card_width);
     let connected = connection_summary(ws).0;
 
     let body = match step {
@@ -1660,7 +1661,7 @@ pub fn render(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
                 .bg(z.panel)
                 .shadow_lg()
                 .overflow_hidden()
-                .when(scope == Scope::Full, |d| d.child(rail(step, connected, cx)))
+                .when(scope == Scope::Full && !narrow, |d| d.child(rail(step, connected, cx)))
                 .child(
                     div()
                         .flex()
@@ -1674,7 +1675,7 @@ pub fn render(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
                                 .flex_none()
                                 .items_start()
                                 .gap(px(12.))
-                                .pl(px(24.))
+                                .pl(px(if narrow { 16. } else { 24. }))
                                 .pr(px(12.))
                                 .pt(px(20.))
                                 .pb(px(14.))
@@ -1717,7 +1718,7 @@ pub fn render(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
                                 .when(step == Step::Welcome, |d| d.flex_shrink(1.).min_h_0())
                                 .when(step != Step::Welcome, |d| d.flex_1().min_h_0())
                                 .overflow_y_scroll()
-                                .px(px(24.))
+                                .px(px(if narrow { 16. } else { 24. }))
                                 .pb(px(16.))
                                 .child(body),
                         )
@@ -1854,7 +1855,7 @@ fn footer(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
             .flex_none()
             .items_center()
             .gap(px(8.))
-            .px(px(24.))
+            .px(px(if ws.is_narrow() { 8. } else { 24. }))
             .py(px(12.))
             .border_t_1()
             .border_color(z.border_variant)
@@ -1863,7 +1864,7 @@ fn footer(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
                 ui::accent_button("wizard-next", IconName::Check, "Готово", true)
                     .on_click(cx.listener(|ws, _, window, cx| ws.finish_wizard(window, cx))),
             )
-            .child(ui::kbd("Enter"))
+            .when(!ws.is_narrow(), |d| d.child(ui::kbd("Enter")))
             .into_any_element();
     }
     let next_label = match step {
@@ -1880,7 +1881,7 @@ fn footer(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
         .flex_none()
         .items_center()
         .gap(px(8.))
-        .px(px(24.))
+        .px(px(if ws.is_narrow() { 8. } else { 24. }))
         .py(px(12.))
         .border_t_1()
         .border_color(z.border_variant)
@@ -1890,7 +1891,7 @@ fn footer(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
                     .text_color(z.text_muted)
                     .on_click(cx.listener(|ws, _, window, cx| ws.close_wizard(window, cx))),
             )
-            .child(ui::kbd("Esc"))
+            .when(!ws.is_narrow(), |d| d.child(ui::kbd("Esc")))
         })
         // Короткий шлях для тих, хто прийшов лише відкрити файл: поруч із «Пропустити», а не
         // окремою кнопкою під вмістом кроку.
@@ -1927,7 +1928,7 @@ fn footer(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
             )
             .on_click(cx.listener(|ws, _, window, cx| ws.wizard_next(window, cx))),
         )
-        .child(ui::kbd("Enter"))
+        .when(!ws.is_narrow(), |d| d.child(ui::kbd("Enter")))
         .into_any_element()
 }
 
@@ -2596,9 +2597,10 @@ fn printer_step(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Worksp
     };
     // Місце під сітку: картка майстра мінус рейка, відступи, заголовок і підвал.
     let viewport = window.viewport_size();
-    let card = (f32::from(viewport.width) - 64.).min(CARD_WIDTH);
+    let narrow = ws.is_narrow();
+    let card = (f32::from(viewport.width) - if narrow { 16. } else { 64. }).min(CARD_WIDTH);
     // Рейка й межа картки, відступи тіла (24 + 24); рамку сітки віднімає сам компонент.
-    let width = card - RAIL_WIDTH - 2. - 48.;
+    let width = card - 2. - if narrow { 32. } else { RAIL_WIDTH + 48. };
     let height = (f32::from(viewport.height) - 96.).clamp(460., 680.) - 206. - if has_network { 76. } else { 0. };
     picker.update(cx, |p, cx| p.set_frame(width, height.max(220.), cx));
     let current_model = ws
