@@ -96,8 +96,13 @@ fn banner(icon: IconName, color: Hsla, text: impl Into<SharedString>) -> gpui::D
 
 /// `RRGGBBAA` (or `RRGGBB`) from the printer / slice info.
 fn parse_color(hex: &str) -> Option<Hsla> {
+    parse_rgb(hex).map(|c| rgb(u32::from(c[0]) << 16 | u32::from(c[1]) << 8 | u32::from(c[2])).into())
+}
+
+fn parse_rgb(hex: &str) -> Option<[u8; 3]> {
     let h = hex.trim().trim_start_matches('#');
-    u32::from_str_radix(h.get(..6)?, 16).ok().map(|v| rgb(v).into())
+    let v = u32::from_str_radix(h.get(..6)?, 16).ok()?;
+    Some([(v >> 16) as u8, (v >> 8) as u8, v as u8])
 }
 
 fn swatch(color: Option<Hsla>) -> gpui::Div {
@@ -122,6 +127,9 @@ pub struct Slot {
     pub label: String,
     pub kind: String,
     pub color: Option<Hsla>,
+    pub rgb: Option<[u8; 3]>,
+    /// Percent left, when the printer reports it.
+    pub remain: Option<u8>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -381,6 +389,11 @@ impl Account {
     }
 }
 
+/// `remain` comes as a number or a string; -1 means the printer does not know.
+fn remain_of(v: &Value) -> Option<u8> {
+    v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse().ok())).filter(|r| (0..=100).contains(r)).map(|r| r as u8)
+}
+
 fn slots_from(v: &Value) -> Vec<Slot> {
     let mut out = Vec::new();
     for unit in v["ams"]["ams"].as_array().into_iter().flatten() {
@@ -388,20 +401,26 @@ fn slots_from(v: &Value) -> Vec<Slot> {
         for tray in unit["tray"].as_array().into_iter().flatten() {
             let tray_id: i32 = tray["id"].as_str().and_then(|s| s.parse().ok()).or(tray["id"].as_i64().map(|n| n as i32)).unwrap_or(0);
             let kind = tray["tray_type"].as_str().unwrap_or_default().to_owned();
+            let hex = tray["tray_color"].as_str().filter(|_| !kind.is_empty());
             out.push(Slot {
                 value: unit_id * 4 + tray_id,
                 label: format!("AMS {}-{}", unit_id + 1, tray_id + 1),
-                color: tray["tray_color"].as_str().and_then(parse_color).filter(|_| !kind.is_empty()),
+                color: hex.and_then(parse_color),
+                rgb: hex.and_then(parse_rgb),
+                remain: remain_of(&tray["remain"]),
                 kind,
             });
         }
     }
     if v["vt_tray"].is_object() {
+        let hex = v["vt_tray"]["tray_color"].as_str().filter(|_| v["vt_tray"]["tray_type"].as_str().is_some_and(|t| !t.is_empty()));
         out.push(Slot {
             value: 254,
             label: tr("Зовнішня котушка"),
             kind: v["vt_tray"]["tray_type"].as_str().unwrap_or_default().to_owned(),
-            color: v["vt_tray"]["tray_color"].as_str().and_then(parse_color),
+            color: hex.and_then(parse_color),
+            rgb: hex.and_then(parse_rgb),
+            remain: remain_of(&v["vt_tray"]["remain"]),
         });
     }
     out
@@ -596,6 +615,8 @@ pub struct Filament {
     pub id: usize,
     pub kind: String,
     pub color: Option<Hsla>,
+    pub rgb: Option<[u8; 3]>,
+    pub grams: f32,
 }
 
 pub struct PrintJob {
@@ -614,18 +635,71 @@ enum Outcome {
     Failed(String),
 }
 
-pub struct PrintDialog {
-    account: Entity<Account>,
-    workspace: WeakEntity<Workspace>,
-    job: std::rc::Rc<PrintJob>,
-    /// Per filament: index into the AMS slots.
-    map: Vec<usize>,
-    map_rev: u32,
+#[derive(Clone, Copy, PartialEq)]
+struct Options {
     bed_leveling: bool,
     flow_cali: bool,
     vibration_cali: bool,
     timelapse: bool,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self { bed_leveling: true, flow_cali: true, vibration_cali: true, timelapse: false }
+    }
+}
+
+/// Options remembered per printer (`print-options.json` in the config dir, which the account sync carries).
+fn options_file() -> std::path::PathBuf {
+    paths::config_dir().join("print-options.json")
+}
+
+fn load_options(printer: &str) -> Options {
+    let all: Value = paths::fs::read(options_file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let o = &all[printer];
+    let d = Options::default();
+    Options {
+        bed_leveling: o["bed_leveling"].as_bool().unwrap_or(d.bed_leveling),
+        flow_cali: o["flow_cali"].as_bool().unwrap_or(d.flow_cali),
+        vibration_cali: o["vibration_cali"].as_bool().unwrap_or(d.vibration_cali),
+        timelapse: o["timelapse"].as_bool().unwrap_or(d.timelapse),
+    }
+}
+
+fn save_options(printer: &str, o: Options) {
+    let mut all: Value = paths::fs::read(options_file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| json!({}));
+    all[printer] = json!({"bed_leveling": o.bed_leveling, "flow_cali": o.flow_cali, "vibration_cali": o.vibration_cali, "timelapse": o.timelapse});
+    if let Some(dir) = options_file().parent() {
+        let _ = paths::fs::create_dir_all(dir);
+    }
+    let _ = paths::fs::write(options_file(), all.to_string());
+}
+
+pub struct PrintDialog {
+    account: Entity<Account>,
+    workspace: WeakEntity<Workspace>,
+    job: std::rc::Rc<PrintJob>,
+    /// Per filament: index into the AMS slots (`None`: nothing usable).
+    map: Vec<Option<usize>>,
+    /// Slots chosen by hand; kept when the AMS is refreshed.
+    manual: Vec<Option<usize>>,
+    map_rev: u32,
+    /// Filament whose slot picker is open.
+    picking: Option<usize>,
+    /// The person already accepted the warnings.
+    confirmed: bool,
+    options: Options,
+    options_for: String,
+    options_open: bool,
     outcome: Outcome,
+}
+
+fn haves(slots: &[Slot]) -> Vec<slicer::ams_match::Have> {
+    slots.iter().map(|s| slicer::ams_match::Have { kind: s.kind.clone(), rgb: s.rgb, remain: s.remain, external: s.value == 254 }).collect()
+}
+
+fn wants(filaments: &[Filament]) -> Vec<slicer::ams_match::Want> {
+    filaments.iter().map(|f| slicer::ams_match::Want { kind: f.kind.clone(), rgb: f.rgb }).collect()
 }
 
 impl PrintDialog {
@@ -635,30 +709,32 @@ impl PrintDialog {
             workspace,
             job: job.into(),
             map: Vec::new(),
+            manual: Vec::new(),
             map_rev: u32::MAX,
-            bed_leveling: true,
-            flow_cali: true,
-            vibration_cali: true,
-            timelapse: false,
+            picking: None,
+            confirmed: false,
+            options: Options::default(),
+            options_for: String::new(),
+            options_open: false,
             outcome: Outcome::Idle,
         }
     }
 
-    /// Default mapping: first slot of the same material not yet used, else the first free slot.
+    /// By real colour and material, as one global assignment; hand-picked slots stay.
     fn auto_map(&mut self, slots: &[Slot]) {
-        let mut used = vec![false; slots.len()];
-        self.map = self
-            .job
-            .filaments
-            .iter()
-            .map(|f| {
-                let pick = (0..slots.len()).find(|&i| !used[i] && slots[i].kind.eq_ignore_ascii_case(&f.kind)).or_else(|| (0..slots.len()).find(|&i| !used[i]));
-                if let Some(i) = pick {
-                    used[i] = true;
-                }
-                pick.unwrap_or(0)
-            })
-            .collect();
+        self.manual.resize(self.job.filaments.len(), None);
+        for m in &mut self.manual {
+            if m.is_some_and(|s| s >= slots.len()) {
+                *m = None;
+            }
+        }
+        self.map = slicer::ams_match::assign(&wants(&self.job.filaments), &haves(slots), &self.manual);
+        self.confirmed = false;
+    }
+
+    fn fits(&self, slots: &[Slot]) -> Vec<Option<slicer::ams_match::Fit>> {
+        let (w, h) = (wants(&self.job.filaments), haves(slots));
+        self.map.iter().enumerate().map(|(i, s)| s.and_then(|s| Some(slicer::ams_match::fit(w.get(i)?, h.get(s)?)))).collect()
     }
 
     fn send(&mut self, cx: &mut Context<Self>) {
@@ -668,8 +744,8 @@ impl PrintDialog {
         };
         let max_id = self.job.filaments.iter().map(|f| f.id).max().unwrap_or(1);
         let mut mapping = vec![-1; max_id];
-        for (f, &choice) in self.job.filaments.iter().zip(&self.map) {
-            if let (Some(slot), Some(m)) = (slots.get(choice), mapping.get_mut(f.id.saturating_sub(1))) {
+        for (f, choice) in self.job.filaments.iter().zip(&self.map) {
+            if let (Some(slot), Some(m)) = (choice.and_then(|c| slots.get(c)), mapping.get_mut(f.id.saturating_sub(1))) {
                 *m = slot.value;
             }
         }
@@ -680,15 +756,16 @@ impl PrintDialog {
         let Some(printer) = printer.or_else(|| self.account.read(cx).printer().cloned()) else { return };
         // Without a readable AMS (offline printer or A1 without AMS) everything goes to the external spool.
         let mapping = if mapping.is_empty() { vec![254; self.job.filaments.len().max(1)] } else { mapping };
+        let o = self.options;
         let opts = json!({
             "name": self.job.name,
             "plate": self.job.plate,
             "use_ams": mapping.iter().any(|&v| v >= 0 && v != 254),
             "ams_mapping": mapping,
-            "timelapse": self.timelapse,
-            "bed_leveling": self.bed_leveling,
-            "flow_cali": self.flow_cali,
-            "vibration_cali": self.vibration_cali,
+            "timelapse": o.timelapse,
+            "bed_leveling": o.bed_leveling,
+            "flow_cali": o.flow_cali,
+            "vibration_cali": o.vibration_cali,
         });
         let path = format!("print?dev={}&opts={}", crate::bambu_connect::encode_component(&printer.id), crate::bambu_connect::encode_component(&opts.to_string()));
         let bytes = self.job.bytes.clone();
@@ -715,22 +792,174 @@ impl PrintDialog {
     fn close(&mut self, cx: &mut Context<Self>) {
         self.workspace.update(cx, |ws, cx| ws.close_modal(cx)).ok();
     }
+
+    /// One slot as a compact cell: colour, name, material and what is left.
+    fn slot_cell(s: &Slot, tint: Hsla) -> gpui::Div {
+        let z = zed();
+        let empty = s.kind.is_empty() && s.value != 254;
+        div()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .min_w_0()
+            .child(big_swatch(s.color, 22.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .child(div().text_sm().truncate().text_color(tint).child(s.label.clone()))
+                    .child(div().text_xs().truncate().text_color(z.text_muted).child(if empty {
+                        tr("порожньо")
+                    } else {
+                        match s.remain {
+                            Some(r) => format!("{} · {r}%", s.kind),
+                            None => s.kind.clone(),
+                        }
+                    })),
+            )
+    }
+
+    fn rows(&mut self, slots: &[Slot], fits: &[Option<slicer::ams_match::Fit>], sending: bool, cx: &mut Context<Self>) -> gpui::Div {
+        use slicer::ams_match::{Fit, colour_name};
+        let z = zed();
+        let mut col = div().flex().flex_col().gap(px(4.));
+        for (fi, f) in self.job.filaments.iter().enumerate() {
+            let chosen = self.map.get(fi).copied().flatten().and_then(|i| slots.get(i));
+            let fit = fits.get(fi).copied().flatten();
+            let (icon, tone, note) = match (chosen, fit) {
+                (None, _) => (IconName::CircleX, z.error, tr("Немає придатного слота")),
+                (_, Some(Fit::Good)) | (_, None) => (IconName::CircleCheck, z.success, String::new()),
+                (Some(s), Some(Fit::Colour(_))) => (
+                    IconName::TriangleAlert,
+                    z.warning,
+                    crate::tr_format!(
+                        "Слот: {slot}, філамент: {want}",
+                        slot = tr(colour_name(s.rgb.unwrap_or([0; 3]))),
+                        want = tr(colour_name(f.rgb.unwrap_or([0; 3])))
+                    ),
+                ),
+                (_, Some(Fit::Material)) => (IconName::CircleX, z.error, tr("Матеріал не збігається")),
+                (_, Some(Fit::Empty)) => (IconName::CircleX, z.error, tr("Слот порожній")),
+            };
+            let open = self.picking == Some(fi);
+            let manual = self.manual.get(fi).copied().flatten().is_some();
+            col = col.child(
+                div()
+                    .id(("wc-row", fi))
+                    .flex()
+                    .flex_col()
+                    .rounded(crate::theme::radius())
+                    .border_1()
+                    .border_color(if open { z.accent_border } else { z.border_variant })
+                    .child(
+                        div()
+                            .id(("wc-row-head", fi))
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .p(px(8.))
+                            .cursor_pointer()
+                            .hover(|d| d.bg(z.element_hover))
+                            .child(big_swatch(f.color, 30.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .w(px(96.))
+                                    .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(format!("{} {}", f.id, f.kind)))
+                                    .child(div().text_xs().text_color(z.text_muted).child(format!("{:.1} g", f.grams))),
+                            )
+                            .child(ui::icon(IconName::ArrowRight).text_color(z.text_placeholder))
+                            .child(match chosen {
+                                Some(s) => Self::slot_cell(s, z.text).flex_1(),
+                                None => div().flex_1().text_sm().text_color(z.error).child(tr("Оберіть слот")),
+                            })
+                            .child(div().flex().flex_col().items_end().max_w(px(150.)).child(ui::icon(icon).text_color(tone)).when(!note.is_empty(), |d| d.child(div().text_xs().text_color(tone).text_right().child(note.clone()))))
+                            .child(ui::icon(if open { IconName::ChevronDown } else { IconName::ChevronRight }).text_color(z.text_placeholder))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.picking = if this.picking == Some(fi) { None } else { Some(fi) };
+                                cx.notify();
+                            })),
+                    )
+                    .when(open && !sending, |d| d.child(self.picker(fi, slots, manual, cx))),
+            );
+        }
+        col
+    }
+
+    /// Compact grid of the slots: one row per AMS unit (up to four slots), the external spool apart.
+    fn picker(&self, fi: usize, slots: &[Slot], _manual: bool, cx: &mut Context<Self>) -> gpui::Div {
+        let z = zed();
+        let mut grid = div().flex().flex_col().gap(px(4.)).p(px(8.)).border_t_1().border_color(z.border_variant);
+        let mut units: Vec<(i32, Vec<usize>)> = Vec::new();
+        for (si, s) in slots.iter().enumerate() {
+            let unit = if s.value == 254 { -1 } else { s.value / 4 };
+            match units.iter_mut().find(|(u, _)| *u == unit) {
+                Some((_, v)) => v.push(si),
+                None => units.push((unit, vec![si])),
+            }
+        }
+        let chosen = self.map.get(fi).copied().flatten();
+        for (unit, members) in units {
+            grid = grid.child(div().flex().gap(px(4.)).children(members.into_iter().map(|si| {
+                let s = &slots[si];
+                let on = chosen == Some(si);
+                let empty = s.kind.is_empty() && s.value != 254;
+                div()
+                    .id(("wc-cell", fi * 100 + si))
+                    .w_1_4()
+                    .min_w_0()
+                    .p(px(6.))
+                    .rounded(crate::theme::radius())
+                    .border_1()
+                    .border_color(if on { z.accent_border } else { z.border_variant })
+                    .when(on, |d| d.bg(z.element_selected))
+                    .when(!empty, |d| d.cursor_pointer().hover(|d| d.bg(z.element_hover)))
+                    .child(Self::slot_cell(s, if empty { z.text_placeholder } else { z.text }))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(m) = this.manual.get_mut(fi) {
+                            *m = Some(si);
+                        }
+                        if let Ams::Ready(slots) = this.account.read(cx).ams.clone() {
+                            this.auto_map(&slots);
+                        }
+                        this.picking = None;
+                        cx.notify();
+                    }))
+            })));
+            let _ = unit;
+        }
+        grid
+    }
+}
+
+fn big_swatch(color: Option<Hsla>, size: f32) -> gpui::Div {
+    let z = zed();
+    div().flex_none().size(px(size)).rounded(px(5.)).border_1().border_color(z.border).bg(color.unwrap_or(z.element))
 }
 
 impl Render for PrintDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use slicer::ams_match::Fit;
         let z = zed();
         let (signed_in, ams, ams_rev, printer) = {
             let a = self.account.read(cx);
             (a.signed_in(), a.ams.clone(), a.ams_rev, a.printer().cloned())
         };
+        if let Some(p) = &printer
+            && self.options_for != p.id
+        {
+            self.options = load_options(&p.id);
+            self.options_for = p.id.clone();
+        }
         if let Ams::Ready(slots) = &ams
             && (self.map_rev != ams_rev || self.map.len() != self.job.filaments.len())
         {
             self.auto_map(slots);
             self.map_rev = ams_rev;
         }
-        let job = &self.job;
+        let job = self.job.clone();
         let facts = div()
             .flex()
             .flex_wrap()
@@ -739,10 +968,7 @@ impl Render for PrintDialog {
             .text_xs()
             .text_color(z.text_muted)
             .child(div().flex().items_center().gap(px(4.)).child(ui::icon(IconName::Clock)).child(duration_text(job.minutes)))
-            .child(div().flex().items_center().gap(px(4.)).child(ui::icon(IconName::Disc)).child(format!("{:.1} g", job.grams)))
-            .children(job.filaments.iter().map(|f| {
-                div().flex().items_center().gap(px(4.)).child(swatch(f.color)).child(f.kind.clone())
-            }));
+            .child(div().flex().items_center().gap(px(4.)).child(ui::icon(IconName::Disc)).child(format!("{:.1} g", job.grams)));
         let card = div()
             .flex()
             .flex_col()
@@ -766,69 +992,125 @@ impl Render for PrintDialog {
 
         let finished = matches!(self.outcome, Outcome::Done(_));
         let sending = matches!(self.outcome, Outcome::Sending);
+        // Blocking: a filament without a slot or on an empty tray. Warnings only ask for a confirmation.
+        let (mut blocked, mut warnings) = (false, 0usize);
         if signed_in && printer.is_some() {
-            // Filament -> AMS slot
             if let Ams::Ready(slots) = &ams
                 && !slots.is_empty()
                 && !job.filaments.is_empty()
             {
-                body = body.child(section("Філаменти → слоти"));
-                for (fi, f) in job.filaments.iter().enumerate() {
-                    let chosen = self.map.get(fi).copied().unwrap_or(0);
-                    body = body.child(
+                let fits = self.fits(slots);
+                let (mut colour, mut material) = (0usize, 0usize);
+                for (i, f) in fits.iter().enumerate() {
+                    match f {
+                        _ if self.map.get(i).copied().flatten().is_none() => blocked = true,
+                        Some(Fit::Empty) => blocked = true,
+                        Some(Fit::Colour(_)) => colour += 1,
+                        Some(Fit::Material) => material += 1,
+                        _ => {}
+                    }
+                }
+                warnings = colour + material;
+                let summary = if blocked {
+                    (IconName::CircleX, z.error, tr("Є філамент без придатного слота"))
+                } else if warnings == 0 {
+                    (IconName::CircleCheck, z.success, tr("Усе збігається"))
+                } else {
+                    let mut parts = Vec::new();
+                    if colour > 0 {
+                        parts.push(crate::tr_format!("{n} філаментів з іншим кольором", n = colour));
+                    }
+                    if material > 0 {
+                        parts.push(crate::tr_format!("{n} з іншим матеріалом", n = material));
+                    }
+                    (IconName::TriangleAlert, z.warning, parts.join(", "))
+                };
+                body = body
+                    .child(
                         div()
                             .flex()
-                            .flex_wrap()
                             .items_center()
-                            .gap(px(6.))
+                            .gap(px(8.))
+                            .child(ui::icon(summary.0).text_color(summary.1))
+                            .child(div().flex_1().text_sm().text_color(summary.1).child(summary.2))
                             .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.))
-                                    .w(px(110.))
-                                    .text_sm()
-                                    .child(swatch(f.color))
-                                    .child(format!("{} {}", f.id, f.kind)),
-                            )
-                            .child(ui::icon(IconName::ArrowRight).text_color(z.text_placeholder))
-                            .children(slots.iter().enumerate().map(|(si, s)| {
-                                let on = si == chosen;
-                                ui::ghost_button(("wc-map", fi * 100 + si), None, SharedString::default())
-                                    .toggled(on)
-                                    .border_1()
-                                    .border_color(if on { z.accent_border } else { z.border_variant })
-                                    .gap(px(4.))
-                                    .child(swatch(s.color))
-                                    .child(div().text_xs().child(format!("{} {}", s.label, s.kind)))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if let Some(m) = this.map.get_mut(fi) {
-                                            *m = si;
+                                ui::ghost_button("wc-automatch", Some(IconName::Wand), tr("Авто-підбір"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.manual.iter_mut().for_each(|m| *m = None);
+                                        if let Ams::Ready(slots) = this.account.read(cx).ams.clone() {
+                                            this.auto_map(&slots);
                                         }
                                         cx.notify();
-                                    }))
-                            })),
-                    );
-                }
+                                    })),
+                            )
+                            .child(
+                                ui::ghost_button("wc-reset", Some(IconName::RotateCcw), tr("Скинути")).on_click(cx.listener(|this, _, _, cx| {
+                                    this.manual.iter_mut().for_each(|m| *m = None);
+                                    this.picking = None;
+                                    this.options = Options::default();
+                                    if !this.options_for.is_empty() {
+                                        save_options(&this.options_for, this.options);
+                                    }
+                                    if let Ams::Ready(slots) = this.account.read(cx).ams.clone() {
+                                        this.auto_map(&slots);
+                                    }
+                                    cx.notify();
+                                })),
+                            ),
+                    )
+                    .child(self.rows(slots, &fits, sending, cx));
             }
-            let toggle = |id: &'static str, label: &'static str, on: bool, set: fn(&mut Self, bool), cx: &mut Context<Self>| {
-                widgets::checkbox(id, on, sending || finished).h(px(28.)).child(tr(label)).on_click(cx.listener(move |this, _, _, cx| {
-                    set(this, !on);
-                    cx.notify();
-                }))
-            };
-            body = body.child(section("Перед друком")).child(
-                div().flex().flex_wrap().children(
+            // Print options: grouped and collapsed, remembered per printer.
+            let o = self.options;
+            let on = |b: bool| if b { tr("так") } else { tr("ні") };
+            let summary = format!(
+                "{} {} · {} {} · {} {} · {} {}",
+                tr("Стіл"),
+                on(o.bed_leveling),
+                tr("потік"),
+                on(o.flow_cali),
+                tr("вібрації"),
+                on(o.vibration_cali),
+                tr("таймлапс"),
+                on(o.timelapse)
+            );
+            body = body.child(
+                div()
+                    .id("wc-opts-head")
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .pt(px(6.))
+                    .cursor_pointer()
+                    .child(ui::icon(if self.options_open { IconName::ChevronDown } else { IconName::ChevronRight }).text_color(z.text_placeholder))
+                    .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(z.text_muted).child(tr("Параметри друку")))
+                    .child(div().flex_1().min_w_0().truncate().text_xs().text_color(z.text_placeholder).child(summary))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.options_open = !this.options_open;
+                        cx.notify();
+                    })),
+            );
+            if self.options_open {
+                let toggle = |id: &'static str, label: &'static str, on: bool, set: fn(&mut Options, bool), cx: &mut Context<Self>| {
+                    widgets::checkbox(id, on, sending || finished).h(px(28.)).child(tr(label)).on_click(cx.listener(move |this, _, _, cx| {
+                        set(&mut this.options, !on);
+                        if !this.options_for.is_empty() {
+                            save_options(&this.options_for, this.options);
+                        }
+                        cx.notify();
+                    }))
+                };
+                body = body.child(div().flex().flex_wrap().children(
                     [
-                        toggle("wc-level", "Вирівнювання столу", self.bed_leveling, |t, v| t.bed_leveling = v, cx),
-                        toggle("wc-flow", "Калібрування потоку", self.flow_cali, |t, v| t.flow_cali = v, cx),
-                        toggle("wc-vib", "Калібрування вібрацій", self.vibration_cali, |t, v| t.vibration_cali = v, cx),
-                        toggle("wc-timelapse", "Таймлапс", self.timelapse, |t, v| t.timelapse = v, cx),
+                        toggle("wc-level", "Вирівнювання столу", o.bed_leveling, |t, v| t.bed_leveling = v, cx),
+                        toggle("wc-flow", "Калібрування потоку", o.flow_cali, |t, v| t.flow_cali = v, cx),
+                        toggle("wc-vib", "Калібрування вібрацій", o.vibration_cali, |t, v| t.vibration_cali = v, cx),
+                        toggle("wc-timelapse", "Таймлапс", o.timelapse, |t, v| t.timelapse = v, cx),
                     ]
                     .into_iter()
                     .map(|t| div().w_1_2().min_w_0().child(t)),
-                ),
-            );
+                ));
+            }
         }
         body = match &self.outcome {
             Outcome::Idle => body,
@@ -839,7 +1121,9 @@ impl Render for PrintDialog {
             Outcome::Failed(e) => body.child(banner(IconName::CircleAlert, z.error, e.clone())),
         };
 
-        let ready = signed_in && printer.as_ref().is_some_and(|p| p.online) && !sending && !finished;
+        let ready = signed_in && printer.as_ref().is_some_and(|p| p.online) && !sending && !finished && !blocked;
+        let needs_confirm = warnings > 0 && !self.confirmed;
+        let label = if needs_confirm { tr("Підтвердити й друкувати") } else { tr("Друкувати") };
         let footer = div()
             .flex()
             .items_center()
@@ -850,12 +1134,20 @@ impl Render for PrintDialog {
             )
             .when(!finished, |d| {
                 d.child(
-                    ui::accent_button("wc-print", IconName::Printer, tr("Друкувати"), ready)
-                        .when(ready, |b| b.on_click(cx.listener(|this, _, _, cx| this.send(cx)))),
+                    ui::accent_button("wc-print", if needs_confirm { IconName::TriangleAlert } else { IconName::Printer }, label, ready).when(ready, |b| {
+                        b.on_click(cx.listener(move |this, _, _, cx| {
+                            if needs_confirm {
+                                this.confirmed = true;
+                                cx.notify();
+                            } else {
+                                this.send(cx);
+                            }
+                        }))
+                    }),
                 )
             })
             .into_any_element();
-        widgets::modal("Надіслати на друк", 560., body, Some(footer))
+        widgets::modal("Надіслати на друк", 620., body, Some(footer))
     }
 }
 
@@ -895,7 +1187,13 @@ impl Workspace {
                 let tag = tag.split('>').next().unwrap_or("");
                 let tag = format!(" {tag}");
                 let attr = |k: &str| tag.split(&format!(" {k}=\"")).nth(1).and_then(|r| r.split('"').next()).unwrap_or("").to_owned();
-                filaments.push(Filament { id: attr("id").parse().unwrap_or(filaments.len() + 1), kind: attr("type"), color: parse_color(&attr("color")) });
+                filaments.push(Filament {
+                    id: attr("id").parse().unwrap_or(filaments.len() + 1),
+                    kind: attr("type"),
+                    color: parse_color(&attr("color")),
+                    rgb: parse_rgb(&attr("color")),
+                    grams: attr("used_g").parse().unwrap_or(0.0),
+                });
             }
         }
         let name = self.model_name.to_string();

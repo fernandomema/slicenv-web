@@ -1,5 +1,6 @@
 //! Нарізка через консольний Bambu Studio з установленими Bambu Studio / OrcaSlicer профілями.
 
+pub mod ams_match;
 pub mod backend;
 pub mod remote;
 mod cli;
