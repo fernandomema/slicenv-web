@@ -304,6 +304,8 @@ pub struct Workspace {
     /// Видимість лівого й правого доків (Ctrl+B / Ctrl+Alt+B, як у Zed).
     pub left_dock: bool,
     pub right_dock: bool,
+    /// Вузьке вікно (телефон): яка панель на весь екран — 0 сцена, 1 ліва, 2 права.
+    pub mobile_pane: u8,
     /// Панель режимів і дій проєкту над центром сторінки: виміряна ширина, стиснення.
     pub(crate) project_bar: crate::project_bar::BarState,
 
@@ -577,6 +579,7 @@ impl Workspace {
             focus: cx.focus_handle(),
             left_dock: true,
             right_dock: true,
+            mobile_pane: 0,
             project_bar: Default::default(),
             frame: None,
             frame_size: (0, 0),
@@ -1607,9 +1610,11 @@ impl Workspace {
     /// Рядок стану Zed: перемикачі доків зліва, поточна дія, справа — сцена й хмара.
     fn status_bar(&self, cx: &mut Context<Self>) -> gpui::Div {
         let z = zed();
-        let has_left = matches!(self.page, Page::Home | Page::Prepare | Page::Device)
+        // На телефоні доки перемикає нижня панель (`prepare::docked`), а службові цифри не вміщаються.
+        let narrow = self.is_narrow();
+        let has_left = !narrow && matches!(self.page, Page::Home | Page::Prepare | Page::Device)
             || (self.page == Page::Preview && self.preview.is_some());
-        let has_right = matches!(self.page, Page::Home | Page::Prepare | Page::Preview);
+        let has_right = !narrow && matches!(self.page, Page::Home | Page::Prepare | Page::Preview);
         let (activity, color): (Option<gpui::AnyElement>, gpui::Hsla) =
             // Встановлення рушія триває й без майстра та вікна пакетів: тут його видно на
             // кожній сторінці, клік повертає до вікна з прогресом і скасуванням.
@@ -1740,7 +1745,7 @@ impl Workspace {
                     .children(activity),
             )
             .child(div().flex_1())
-            .when(scene, |d| {
+            .when(scene && !narrow, |d| {
                 d.child(div().px(px(6.)).child(geometry))
                     .child(div().px(px(6.)).child(crate::tr_format!(
                         "{:.1} мс",

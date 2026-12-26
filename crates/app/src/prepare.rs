@@ -52,9 +52,12 @@ pub fn docked(
     center: AnyElement,
     right: Option<AnyElement>,
     cx: &mut Context<Workspace>,
-) -> impl IntoElement {
+) -> AnyElement {
     // Панель режимів і дій проєкту плаває поверх сцени вгорі центру.
     let center = ws.with_project_bar(center, true, cx);
+    if ws.is_narrow() {
+        return narrow_docks(ws, left, center.into_any_element(), right, cx);
+    }
     let mut group = h_resizable(id);
     if let Some(left) = left {
         let (size, range) = if id == "preview-docks" {
@@ -82,7 +85,54 @@ pub fn docked(
                 .child(right),
         );
     }
-    group
+    group.into_any_element()
+}
+
+/// Телефон: одна панель на весь екран і нижня смуга перемикання замість трьох колонок.
+fn narrow_docks(
+    ws: &Workspace,
+    left: Option<AnyElement>,
+    center: AnyElement,
+    right: Option<AnyElement>,
+    cx: &mut Context<Workspace>,
+) -> AnyElement {
+    let z = zed();
+    let mut panes = vec![(0u8, IconName::Box, "Сцена", center)];
+    panes.extend(left.map(|left| (1, IconName::PanelLeft, "Список", left)));
+    panes.extend(right.map(|right| (2, IconName::PanelRight, "Друк", right)));
+    // Сторінка без вибраної панелі показує сцену.
+    let active = if panes.iter().any(|p| p.0 == ws.mobile_pane) { ws.mobile_pane } else { 0 };
+    let mut content = None;
+    let mut bar = div().flex().flex_none().h(px(48.)).border_t_1().border_color(z.border);
+    for (index, icon, label, pane) in panes {
+        if index == active {
+            content = Some(pane);
+        }
+        bar = bar.child(
+            div()
+                .id(("mobile-pane", index as usize))
+                .flex()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .gap(px(6.))
+                .map(|d| if index == active { d.bg(z.element_hover).text_color(z.text) } else { d.text_color(z.text_muted) })
+                .child(ui::icon(icon))
+                .child(crate::i18n::tr(label))
+                .on_click(cx.listener(move |ws, _, _, cx| {
+                    ws.mobile_pane = index;
+                    cx.notify();
+                })),
+        );
+    }
+    div()
+        .size_full()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .child(div().flex().flex_col().flex_1().min_h_0().children(content))
+        .child(bar)
+        .into_any_element()
 }
 
 /// Ракурси Bambu Studio: клавіша, іконка, назва, азимут і кут над столом.
@@ -97,6 +147,11 @@ pub const VIEWS: [(&str, IconName, &str, f32, f32); 7] = [
 ];
 
 impl Workspace {
+    /// Телефон у портреті чи альбомі малого екрана: три колонки не вміщаються.
+    pub fn is_narrow(&self) -> bool {
+        self.project_bar.window.get() < 700.
+    }
+
     /// Scene placement is separate from project-local editing coordinates.
     pub fn plate_offset(&self, number: u32) -> glam::Vec3 {
         if number == 0 {
