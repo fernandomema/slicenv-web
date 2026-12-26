@@ -579,6 +579,20 @@ impl Workspace {
         match project.save_3mf(&target) {
             Ok(()) => {
                 crate::web_download::offer(&target);
+                #[cfg(target_arch = "wasm32")]
+                {
+                    let up = target.clone();
+                    cx.spawn(async move |this, cx| {
+                        let sent = crate::web_library::upload(up).await;
+                        this.update(cx, |ws, cx| match sent {
+                            Ok(Some(dest)) => ws.toast(crate::widgets::ToastKind::Success, crate::tr_format!("Збережено в бібліотеку CRM: {}", dest), cx),
+                            Ok(None) => {}
+                            Err(e) => ws.toast(crate::widgets::ToastKind::Error, e, cx),
+                        })
+                        .ok();
+                    })
+                    .detach();
+                }
                 self.model_name = target
                     .file_name()
                     .unwrap_or_default()

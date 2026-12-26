@@ -41,3 +41,7 @@ Sin esa variable en el CRM el endpoint responde 404. *Aprobacion: variables de e
 El servidor guarda los ajustes del navegador (asistente, preferencias, presets) en `/data/state/<usuario>.bin`
 (volumen `slicenv-data`, incluir en backups). El usuario viene de la cabecera `X-CRM-User`, que el proxy del CRM debe
 enviar junto a `X-Proxy-Secret`; sin ella (o sin secreto) se usa `local`. Detalles en `docs/WEB-PORT.md`.
+
+## Biblioteca del CRM (WebDAV)
+
+Con `CRM_INTERNAL_SECRET` y `SLICENV_CRM_DAV_TOKEN_URL` (o `--crm-token-url`, de donde se deriva `.../dav-token`) el panel de biblioteca lista `Biblioteca/` y `Pedidos/` del CRM. El servidor hace de cliente WebDAV (renueva el token solo) y expone `GET /api/library/{status,tree,file?path=}` y `PUT /api/library/file?path=`; el navegador nunca ve el token. Guardar sube una version al origen (`Biblioteca/<modelo>/...`) o a `Biblioteca/_nuevo/` si el proyecto es nuevo; `Pedidos/` es solo lectura y `versiones/` no se lista ni se escribe.

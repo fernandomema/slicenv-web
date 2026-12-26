@@ -806,6 +806,21 @@ impl Workspace {
     }
 
     pub fn open(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        // CRM library file (browser build): fetch it into the in-memory file system first.
+        #[cfg(target_arch = "wasm32")]
+        if path.starts_with(crate::web_library::ROOT) && !paths::vfs::is_file(&path) {
+            self.toast(crate::widgets::ToastKind::Info, crate::i18n::tr("Завантаження з бібліотеки…"), cx);
+            cx.spawn_in(window, async move |this, cx| {
+                let got = crate::web_library::download(path.clone()).await;
+                this.update_in(cx, |ws, window, cx| match got {
+                    Ok(()) => ws.open(path, window, cx),
+                    Err(e) => ws.toast(crate::widgets::ToastKind::Error, e, cx),
+                })
+                .ok();
+            })
+            .detach();
+            return;
+        }
         // Готовий G-code — одразу «Перегляд» (GUI-бенч Preview, файли з інших слайсерів).
         // Проєкт не замінюється, тож і питати про незбережені зміни не треба: confirm_discard
         // скинув би `edited`, а зміни лишились би в пам’яті без захисту.

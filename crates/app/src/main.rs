@@ -5,6 +5,7 @@ mod support_fins;
 mod web_download;
 #[cfg(target_arch = "wasm32")]
 mod web_cloud;
+mod web_library;
 mod assembly;
 mod boolean_cache;
 mod assets;

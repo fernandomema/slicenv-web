@@ -627,6 +627,19 @@ impl Workspace {
         at: Option<[f64; 2]>,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(target_arch = "wasm32")]
+        if path.starts_with(crate::web_library::ROOT) && !paths::vfs::is_file(&path) {
+            cx.spawn(async move |this, cx| {
+                let got = crate::web_library::download(path.clone()).await;
+                this.update(cx, |ws, cx| match got {
+                    Ok(()) => ws.add_library_model(path, plate, at, cx),
+                    Err(e) => ws.toast(crate::widgets::ToastKind::Error, e, cx),
+                })
+                .ok();
+            })
+            .detach();
+            return;
+        }
         let origin = self.job_target().geometry().plate_exists(plate);
         let beside = at.is_none();
         self.spawn_job(

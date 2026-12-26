@@ -10,6 +10,7 @@ use std::{
 };
 
 mod bambu;
+mod dav;
 mod state;
 mod thumbs;
 mod legacy_cloud;
@@ -38,6 +39,7 @@ struct Args {
     allow_studio_session: bool,
     allow_plugin_download: bool,
     crm_token_url: Option<String>,
+    crm_dav_token_url: Option<String>,
 }
 
 /// `1`/`true` activan un ajuste por variable de entorno.
@@ -67,6 +69,7 @@ fn parse_args() -> Result<Args> {
         allow_studio_session: false,
         allow_plugin_download: env_flag("SLICENV_ALLOW_PLUGIN_DOWNLOAD"),
         crm_token_url: std::env::var("SLICENV_CRM_TOKEN_URL").ok().filter(|t| !t.is_empty()),
+        crm_dav_token_url: std::env::var("SLICENV_CRM_DAV_TOKEN_URL").ok().filter(|t| !t.is_empty()),
         data_dir: std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join(".local/share/slicenv-web"),
     };
     let mut it = std::env::args().skip(1);
@@ -94,6 +97,7 @@ fn parse_args() -> Result<Args> {
             "--proxy-secret" => a.proxy_secret = Some(value()?),
             "--legacy-http-gateway" => a.legacy_gateway = true,
             "--crm-token-url" => a.crm_token_url = Some(value()?),
+            "--crm-dav-token-url" => a.crm_dav_token_url = Some(value()?),
             "--allow-studio-session" => a.allow_studio_session = true,
             "--allow-plugin-download" => a.allow_plugin_download = true,
             "--timeout-s" => a.timeout = std::time::Duration::from_secs(value()?.parse()?),
@@ -263,6 +267,57 @@ fn handle_cloud(cloud: &Backend, mut req: Request, url: &str, max_upload: u64) {
     }
 }
 
+/// CRM library over WebDAV (see `dav.rs`): status, tree of model files, download and upload.
+fn handle_library(dav: Option<&dav::Dav>, mut req: Request, url: &str, max_upload: u64) {
+    let route = url.split('?').next().unwrap_or("");
+    let Some(dav) = dav else {
+        return match route {
+            "/api/library/status" => respond(req, 200, "application/json", br#"{"enabled":false}"#.to_vec()),
+            _ => respond(req, 404, "application/json", br#"{"error":"the CRM library is not configured"}"#.to_vec()),
+        };
+    };
+    let fail = |req: Request, code: u16, e: String| {
+        eprintln!("library {route}: {e}");
+        respond(req, code, "application/json", serde_json::json!({"error": e}).to_string().into_bytes());
+    };
+    match (req.method().clone(), route) {
+        (Method::Get, "/api/library/status") => respond(req, 200, "application/json", br#"{"enabled":true}"#.to_vec()),
+        (Method::Get, "/api/library/tree") => {
+            let mut files = Vec::new();
+            for root in ["/Biblioteca", "/Pedidos"] {
+                match dav.tree(root) {
+                    Ok(list) => files.extend(list),
+                    Err(e) => return fail(req, 502, format!("{e:#}")),
+                }
+            }
+            let list: Vec<_> = files.into_iter().map(|(path, size)| serde_json::json!({"path": path, "size": size})).collect();
+            respond(req, 200, "application/json", serde_json::json!({"files": list}).to_string().into_bytes());
+        }
+        (Method::Get, "/api/library/file") => {
+            let Some(path) = query_param(url, "path") else { return fail(req, 400, "path".into()) };
+            match dav.get(&path) {
+                Ok((reader, len)) => {
+                    let r = Response::new(tiny_http::StatusCode(200), vec![header("Content-Type", "application/octet-stream"), header("Cache-Control", "no-store")], reader, len, None);
+                    let _ = req.respond(secure(r));
+                }
+                Err(e) => fail(req, 502, format!("{e:#}")),
+            }
+        }
+        (Method::Put, "/api/library/file") => {
+            let Some(path) = query_param(url, "path") else { return fail(req, 400, "path".into()) };
+            let mut body = Vec::new();
+            if req.as_reader().take(max_upload + 1).read_to_end(&mut body).is_err() || body.len() as u64 > max_upload {
+                return respond(req, 413, "text/plain", b"too large".to_vec());
+            }
+            match dav.put(&path, &body) {
+                Ok(()) => respond(req, 204, "text/plain", Vec::new()),
+                Err(e) => fail(req, 502, format!("{e:#}")),
+            }
+        }
+        _ => respond(req, 405, "text/plain", b"method not allowed".to_vec()),
+    }
+}
+
 /// Settings sync user: `X-CRM-User` only when the proxy proved itself with `X-Proxy-Secret`; otherwise `local`.
 fn state_user(req: &Request, args: &Args) -> Option<String> {
     let value = |name: &'static str| req.headers().iter().find(|h| h.field.equiv(name)).map(|h| h.value.as_str().to_owned());
@@ -403,6 +458,9 @@ fn main() -> Result<()> {
             crm: args.crm_token_url.clone().zip(std::env::var("CRM_INTERNAL_SECRET").ok().filter(|s| !s.is_empty())),
         }))
     };
+    // The CRM's WebDAV library: needs the same internal secret as the Bambu token (never sent to the browser).
+    let dav_url = args.crm_dav_token_url.clone().or_else(|| args.crm_token_url.as_ref().map(|u| u.replacen("bambu-token", "dav-token", 1)));
+    let dav = dav_url.zip(std::env::var("CRM_INTERNAL_SECRET").ok().filter(|s| !s.is_empty())).map(|(url, secret)| dav::Dav::new(url, secret));
     let server = Server::http(format!("{}:{}", args.bind, args.port)).map_err(|e| anyhow::anyhow!("{e}"))?;
     println!("http://{}:{}/", args.bind, args.port);
     for mut req in server.incoming_requests() {
@@ -473,6 +531,13 @@ fn main() -> Result<()> {
                 if std::env::var_os("SLICENV_KEEP_JOBS").is_none() {
                     let _ = std::fs::remove_dir_all(&scratch);
                 }
+            }
+            (_, p) if p.starts_with("/api/library/") => {
+                if !authorized(&req, &args) {
+                    respond(req, 401, "text/plain", b"missing or wrong bearer token".to_vec());
+                    continue;
+                }
+                handle_library(dav.as_ref(), req, &url, args.max_upload);
             }
             (Method::Get | Method::Put, "/api/state") => {
                 if !authorized(&req, &args) {

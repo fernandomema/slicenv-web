@@ -89,6 +89,19 @@ pub struct Entry {
 }
 
 impl Entry {
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    /// A file that only exists in the CRM library (browser build): downloaded when opened.
+    pub fn remote(path: PathBuf, size: u64) -> Self {
+        let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_uppercase()).unwrap_or_default();
+        let folder = path
+            .parent()
+            .and_then(|p| p.strip_prefix(crate::web_library::ROOT).ok())
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(|p| format!(" · {}", p.display()))
+            .unwrap_or_default();
+        Self { name: display_name(&path).into(), details: format!("{ext} · {}{folder}", human_size(size)).into(), root: 0, size, modified: None, thumbnail: None, path }
+    }
+
     /// Той самий файл без змін: прев’ю можна взяти зі старого запису.
     pub fn same_file(&self, other: &Entry) -> bool {
         self.path == other.path && self.size == other.size && self.modified == other.modified

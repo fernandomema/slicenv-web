@@ -67,6 +67,27 @@ impl Workspace {
         self.sync_library_dir();
         self.start_library_watch(window, cx);
         self.rescan_library(cx);
+        #[cfg(target_arch = "wasm32")]
+        self.init_crm_library(cx);
+    }
+
+    /// Browser build with a CRM behind the server: the library is the CRM's WebDAV (Biblioteca + Pedidos).
+    #[cfg(target_arch = "wasm32")]
+    fn init_crm_library(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            if !crate::web_library::enabled().await {
+                return;
+            }
+            // Copies cached from an earlier visit may be stale: download again on demand.
+            let _ = paths::vfs::remove_dir_all(crate::web_library::ROOT);
+            this.update(cx, |ws, cx| {
+                ws.library_roots = vec![PathBuf::from(crate::web_library::ROOT)];
+                ws.sync_library_dir();
+                ws.rescan_library(cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn sync_library_dir(&mut self) {
@@ -101,6 +122,24 @@ impl Workspace {
     /// Пересканувати всі корені у фоні. Новий виклик скасовує незавершений.
     pub fn rescan_library(&mut self, cx: &mut Context<Self>) {
         let roots = self.library_roots.clone();
+        #[cfg(target_arch = "wasm32")]
+        if roots == [PathBuf::from(crate::web_library::ROOT)] {
+            self.library_scanning = true;
+            self.library_scan = Some(cx.spawn(async move |this, cx| {
+                let listed = crate::web_library::tree().await;
+                this.update(cx, |ws, cx| {
+                    ws.library_scanning = false;
+                    match listed {
+                        Ok(entries) => ws.apply_library_scan(library::Scan { entries, dirs: roots, ..Default::default() }, cx),
+                        Err(e) => ws.toast(ToastKind::Error, e, cx),
+                    }
+                    cx.notify();
+                })
+                .ok();
+            }));
+            cx.notify();
+            return;
+        }
         let watch = self.library_watch.clone();
         self.library_scanning = true;
         self.library_scan = Some(cx.spawn(async move |this, cx| {
@@ -238,8 +277,13 @@ impl Workspace {
         };
         #[cfg(target_arch = "wasm32")]
         {
-            // У браузері немає тек: бібліотека — віртуальна ФС, файли додає «Відкрити».
-            let _ = (title, add, window, cx);
+            // У браузері немає тек: бібліотека — віртуальна ФС (або WebDAV CRM), файли додає «Відкрити».
+            let _ = (title, add, window);
+            self.toast(
+                ToastKind::Info,
+                crate::i18n::tr("У браузері теку вибрати не можна: бібліотека — це CRM (потрібен сервер із WebDAV), а власні файли додає «Відкрити»."),
+                cx,
+            );
             return;
         }
         #[cfg(not(target_arch = "wasm32"))]
