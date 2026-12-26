@@ -1013,22 +1013,26 @@ impl Workspace {
         self.project_machine = project.as_ref().map(|p| p.machine.clone()).filter(|m| !m.is_empty());
         self.project_filament = project.as_ref().map(|p| p.filament.clone()).filter(|f| !f.is_empty());
         if let Some(project) = project {
-            // Browser: there is no physical printer chosen by the person, so a Bambu project slices for the
-            // printer, process and filaments it was saved with (when this engine has them); otherwise a
-            // project for a P2S would be sliced as an A1 with the default 0.08 mm profile.
-            let has_machine = |ws: &Self| {
-                ws.presets
-                    .as_ref()
-                    .is_some_and(|s| s.compatible(slicer::Kind::Machine, "").iter().any(|p| p.name == project.machine))
+            // The person's own printer stays (a project for a printer they do not own is sliced for theirs).
+            let machine = self.selection.machine.clone();
+            // A profile saved for another printer ("0.20mm Standard @BBL P2S") becomes the same-named one for
+            // this printer; otherwise set_selection falls back to a default such as "0.08mm Extra Fine".
+            let same_for_machine = |ws: &Self, kind: Kind, name: &str| -> String {
+                let Some(store) = ws.presets.as_ref() else { return name.to_owned() };
+                let list = store.compatible(kind, &machine);
+                let base = |n: &str| n.split(" @").next().unwrap_or(n).to_owned();
+                if name.is_empty() || list.iter().any(|p| p.name == name) {
+                    return name.to_owned();
+                }
+                list.iter().find(|p| base(&p.name) == base(name)).map_or_else(|| name.to_owned(), |p| p.name.clone())
             };
-            let machine = if cfg!(target_arch = "wasm32") && has_machine(self) {
-                project.machine.clone()
-            } else {
-                self.selection.machine.clone()
-            };
+            let process = same_for_machine(self, Kind::Process, &project.process);
+            let filament = same_for_machine(self, Kind::Filament, &project.filament);
             self.set_selection(
                 Selection {
                     machine,
+                    process,
+                    filament,
                     ..project.clone()
                 },
                 cx,

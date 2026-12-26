@@ -1147,24 +1147,32 @@ fn command_args(
         // debug (`default_status_callback`), див. `SliceCancellation::read_logs`.
         args.extend(["--debug".into(), "4".into()]);
     }
-    args.extend([
-        "--load-settings".into(),
-        "machine.json;process.json".into(),
-        "--load-filaments".into(),
-        // Вибраний філамент — у кожен слот проєкту: інакше решта слотів лишається з
-        // 3MF (наприклад PLA поруч з вибраним ABS), і Bambu відмовляє: -62.
-        vec!["filament.json"; filaments.max(1)].join(";"),
-    ]);
-    if supports("--load-defaultfila") {
-        args.push("--load-defaultfila".into());
+    args.extend(["--load-settings".into(), "machine.json;process.json".into()]);
+    // Multi-filament project: `--load-filaments` replaces every slot with one preset, so the engine
+    // sees a single colour and drops the prime tower and the purge (about half the real weight and
+    // time). The slots of the project stay as saved; colour edits reach it via `sync_filament_colour`.
+    // shortcut: edits to other filament-preset keys are not applied to multi-filament projects.
+    if filaments <= 1 {
+        args.extend([
+            "--load-filaments".into(),
+            // Вибраний філамент — у кожен слот проєкту: інакше решта слотів лишається з
+            // 3MF (наприклад PLA поруч з вибраним ABS), і Bambu відмовляє: -62.
+            "filament.json".into(),
+        ]);
+        if supports("--load-defaultfila") {
+            args.push("--load-defaultfila".into());
+        }
     }
-    if supports("--orient") {
+    // Bambu Studio 2.9 CLI: `--orient 0` together with `--arrange 0` makes it count one filament and
+    // drop the prime tower of a multi-colour 3MF; without `--orient` a 3MF is not re-oriented anyway.
+    let keep_layout = !is_stl(&request.input);
+    if supports("--orient") && !keep_layout {
         args.extend(["--orient".into(), "0".into()]);
     }
     if supports("--arrange") {
         args.extend([
             "--arrange".into(),
-            if is_stl(&request.input) { "1" } else { "0" }.into(),
+            if keep_layout { "0" } else { "1" }.into(),
         ]);
     }
     args.extend([
@@ -1307,6 +1315,15 @@ fn log_warning(line: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn multi_filament_projects_keep_their_own_slots() {
+        let r = request("p.3mf");
+        let one = command_args(&r, 1, None, |_| true);
+        let many = command_args(&r, 9, None, |_| true);
+        assert!(one.contains(&"--load-filaments".to_owned()));
+        assert!(!many.contains(&"--load-filaments".to_owned()) && !many.contains(&"--load-defaultfila".to_owned()));
+    }
+
     #[test]
     fn engine_warnings_are_deduplicated_and_codes_recognised() {
         let warnings = engine_warnings(
