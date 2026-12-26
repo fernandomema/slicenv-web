@@ -12,6 +12,11 @@ const MODEL_EXT: [&str; 4] = [".3mf", ".stl", ".obj", ".gcode"];
 const MAX_DIRS: usize = 2000;
 const MAX_FILES: usize = 20_000;
 
+/// Outgoing calls to the CRM: 5 s to connect, 30 s without progress, and each call sets its own total.
+pub fn agent() -> ureq::Agent {
+    ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(5)).timeout_read(Duration::from_secs(30)).timeout_write(Duration::from_secs(30)).build()
+}
+
 pub struct Dav {
     token_url: String,
     secret: String,
@@ -137,7 +142,7 @@ impl Dav {
         if !force && let Some((base, until)) = cache.as_ref() && Instant::now() < *until {
             return Ok(base.clone());
         }
-        let reply = ureq::get(&self.token_url)
+        let reply = agent().get(&self.token_url)
             .set("Authorization", &format!("Bearer {}", self.secret))
             .timeout(Duration::from_secs(10))
             .call()
@@ -180,7 +185,7 @@ impl Dav {
     fn propfind(&self, parts: &[&str]) -> Result<Vec<Entry>> {
         let text = self.with_base(|base| {
             let url = self.url(base, parts);
-            ureq::request("PROPFIND", &format!("{url}/")).set("Depth", "1").timeout(Duration::from_secs(20)).send_string("")?.into_string().map_err(ureq::Error::from)
+            agent().request("PROPFIND", &format!("{url}/")).set("Depth", "1").timeout(Duration::from_secs(20)).send_string("")?.into_string().map_err(ureq::Error::from)
         })?;
         Ok(parse_multistatus(&text))
     }
@@ -222,7 +227,7 @@ impl Dav {
     /// Streams a file: `(reader, length)`.
     pub fn get(&self, path: &str) -> Result<(Box<dyn std::io::Read + Send + Sync>, Option<usize>)> {
         let parts = valid_path(path).context("bad path")?;
-        let reply = self.with_base(|base| ureq::get(&self.url(base, &parts)).timeout(Duration::from_secs(300)).call())?;
+        let reply = self.with_base(|base| agent().get(&self.url(base, &parts)).timeout(Duration::from_secs(120)).call())?;
         let len = reply.header("Content-Length").and_then(|v| v.parse().ok());
         Ok((reply.into_reader(), len))
     }
@@ -230,7 +235,7 @@ impl Dav {
     pub fn put(&self, path: &str, body: &[u8]) -> Result<()> {
         let parts = valid_path(path).context("bad path")?;
         anyhow::ensure!(parts.len() >= 2 && !parts.contains(&"versiones"), "that folder is read-only");
-        self.with_base(|base| ureq::put(&self.url(base, &parts)).timeout(Duration::from_secs(300)).send_bytes(body))?;
+        self.with_base(|base| agent().put(&self.url(base, &parts)).timeout(Duration::from_secs(120)).send_bytes(body))?;
         Ok(())
     }
 }

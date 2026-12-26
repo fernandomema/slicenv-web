@@ -26,3 +26,4 @@ zip.workspace = true
 serde.workspace = true
 viewer.workspace = true
 image = { workspace = true, features = ["png"] }
+libc.workspace = true

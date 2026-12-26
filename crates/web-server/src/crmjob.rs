@@ -28,7 +28,7 @@ pub fn endpoint(token_url: &str) -> Option<String> {
 
 /// Forwards to the CRM. `Err((status, message))` is for the browser.
 pub fn forward(url: &str, secret: &str, payload: &Value) -> Result<Value, (u16, String)> {
-    match ureq::post(url).set("Authorization", &format!("Bearer {secret}")).set("Content-Type", "application/json").timeout(Duration::from_secs(15)).send_string(&payload.to_string()) {
+    match crate::dav::agent().post(url).set("Authorization", &format!("Bearer {secret}")).set("Content-Type", "application/json").timeout(Duration::from_secs(15)).send_string(&payload.to_string()) {
         Ok(r) => Ok(serde_json::from_str(&r.into_string().unwrap_or_default()).unwrap_or_default()),
         Err(ureq::Error::Status(code, _)) => Err((
             code,

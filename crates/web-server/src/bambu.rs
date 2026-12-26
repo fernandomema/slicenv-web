@@ -287,7 +287,7 @@ impl Worker {
     /// plugin session; errors never include it (the request carries no token and the reply is parsed, not echoed).
     fn crm_login(&mut self) -> Result<()> {
         let (url, secret) = self.config.crm.clone().context("the CRM account is not configured (--crm-token-url)")?;
-        let reply = ureq::get(&url).set("Authorization", &format!("Bearer {secret}")).timeout(Duration::from_secs(10)).call().map_err(|e| match e {
+        let reply = crate::dav::agent().get(&url).set("Authorization", &format!("Bearer {secret}")).timeout(Duration::from_secs(10)).call().map_err(|e| match e {
             ureq::Error::Status(404, _) => anyhow::anyhow!("the CRM has no Bambu account (or the internal endpoint is off)"),
             ureq::Error::Status(410, _) => anyhow::anyhow!("the CRM's Bambu token has expired: sign in again in the CRM"),
             ureq::Error::Status(code, _) => anyhow::anyhow!("the CRM refused the request (HTTP {code})"),

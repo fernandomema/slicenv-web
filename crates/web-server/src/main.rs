@@ -5,7 +5,7 @@
 use std::{
     io::Read,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex, atomic::{AtomicUsize, Ordering}},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -437,6 +437,174 @@ fn static_file(www: &Path, url: &str) -> Option<(Vec<u8>, &'static str, String)>
     Some((std::fs::read(&path).ok()?, content_type(&path), stamp))
 }
 
+/// Everything a request handler needs; shared by the worker threads.
+struct Ctx {
+    args: Args,
+    engine: Engine,
+    engine_json: Vec<u8>,
+    defaults: Vec<u8>,
+    profiles: Vec<u8>,
+    slicing: Mutex<()>,
+    cloud: Backend,
+    dav: Option<dav::Dav>,
+    job_result: Option<(String, String)>,
+}
+
+fn serve(mut req: Request, ctx: &Ctx) {
+    let Ctx { args, engine, engine_json, defaults, profiles, slicing, cloud, dav, job_result } = ctx;
+    let mut url = req.url().to_owned();
+    // Behind a path-prefix proxy (with or without stripping): drop the prefix; root access still works.
+    if !args.base_path.is_empty()
+        && let Some(rest) = url.strip_prefix(&args.base_path)
+        && (rest.is_empty() || rest.starts_with('/') || rest.starts_with('?'))
+    {
+        url = if rest.starts_with('/') { rest.to_owned() } else { format!("/{rest}") };
+    }
+    if url.split('?').next() == Some("/healthz") {
+        respond(req, 200, "text/plain", b"ok".to_vec());
+        return;
+    }
+    if args.trust_forward_auth && !authorized(&req, &args) {
+        respond(req, 403, "text/plain", b"forbidden".to_vec());
+        return;
+    }
+    if !url.starts_with("/assets/") && !url.starts_with("/pkg/") {
+        eprintln!("{} {url}", req.method());
+    }
+    match (req.method().clone(), url.split('?').next().unwrap_or("")) {
+        (Method::Get, "/api/engine") => respond(req, 200, "application/json", engine_json.clone()),
+        (Method::Get, "/api/defaults") => respond(req, 200, "application/json", defaults.clone()),
+        (Method::Get, "/profiles.tar.gz") => respond(req, 200, "application/gzip", profiles.clone()),
+        (Method::Post, "/api/slice") => {
+            if !authorized(&req, &args) {
+                respond(req, 401, "text/plain", b"missing or wrong bearer token".to_vec());
+                return;
+            }
+            let mut body = Vec::new();
+            let read = req.as_reader().take(args.max_upload + 1).read_to_end(&mut body);
+            if read.is_err() || body.len() as u64 > args.max_upload {
+                respond(req, 413, "text/plain", b"upload too large".to_vec());
+                return;
+            }
+            let Ok(_one_at_a_time) = slicing.try_lock() else {
+                respond(req, 429, "text/plain", b"another slice is running".to_vec());
+                return;
+            };
+            let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+            let scratch = args.scratch.join(format!("job-{nonce}"));
+            let cancel = SliceCancellation::default();
+            let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+            let watchdog = {
+                let (cancel, timeout) = (cancel.clone(), args.timeout);
+                std::thread::spawn(move || {
+                    if done_rx.recv_timeout(timeout).is_err() {
+                        cancel.cancel();
+                    }
+                })
+            };
+            let result = slicer::remote::serve_job(&engine, &body, &scratch, &cancel);
+            drop(done_tx);
+            let _ = watchdog.join();
+            match result {
+                Ok(zip) => respond(req, 200, "application/zip", thumbs::post_process(zip, &body)),
+                Err(e) => {
+                    let log = std::fs::read_to_string(scratch.join("slicer.log")).unwrap_or_default();
+                    let tail: String = log.lines().rev().take(40).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
+                    eprintln!("slice failed: {e:#}");
+                    let json = serde_json::json!({"error": format!("{e:#}"), "log": tail});
+                    respond(req, 422, "application/json", serde_json::to_vec(&json).unwrap_or_default());
+                }
+            }
+            // SLICENV_KEEP_JOBS=1 keeps the job directory (input 3mf, engine log) for debugging.
+            if std::env::var_os("SLICENV_KEEP_JOBS").is_none() {
+                let _ = std::fs::remove_dir_all(&scratch);
+            }
+        }
+        (_, p) if p.starts_with("/api/library/") => {
+            if !authorized(&req, &args) {
+                respond(req, 401, "text/plain", b"missing or wrong bearer token".to_vec());
+                return;
+            }
+            handle_library(dav.as_ref(), req, &url, args.max_upload);
+        }
+        (Method::Post, "/api/crm/job-result") => {
+            if !authorized(&req, &args) {
+                respond(req, 401, "text/plain", b"missing or wrong bearer token".to_vec());
+                return;
+            }
+            handle_job_result(req, job_result.as_ref());
+        }
+        (Method::Get | Method::Put, "/api/state") => {
+            if !authorized(&req, &args) {
+                respond(req, 401, "text/plain", b"missing or wrong bearer token".to_vec());
+                return;
+            }
+            handle_state(req, &args);
+        }
+        (_, p) if p.starts_with("/api/cloud/") => {
+            if !authorized(&req, &args) {
+                respond(req, 401, "text/plain", b"missing or wrong bearer token".to_vec());
+                return;
+            }
+            handle_cloud(&cloud, req, &url, args.max_upload);
+        }
+        (Method::Get, _) => match static_file(&args.www, &url) {
+            Some((mut bytes, ctype, stamp)) => {
+                let html = ctype.starts_with("text/html");
+                let mut r = Response::from_data(Vec::new());
+                if html {
+                    // The page names the build in a meta tag (see index.html), so every deployment gets new
+                    // script/wasm URLs; the HTML itself is never cached.
+                    let page = String::from_utf8_lossy(&bytes).replacen("<meta charset=\"utf-8\">", &format!("<meta charset=\"utf-8\"><meta name=\"slicenv-build\" content=\"{}\">", build_stamp(&args.www)), 1);
+                    bytes = page.into_bytes();
+                    r = Response::from_data(bytes).with_header(header("Cache-Control", "no-store")).with_header(header("Content-Security-Policy", CSP));
+                } else {
+                    // Revalidated on every use; an unchanged file answers 304 with no body.
+                    let etag = format!("\"{stamp}\"");
+                    if req.headers().iter().any(|h| h.field.equiv("If-None-Match") && h.value.as_str() == etag) {
+                        let _ = req.respond(secure(Response::from_data(Vec::new()).with_status_code(304).with_header(header("ETag", &etag))));
+                        return;
+                    }
+                    r = Response::from_data(bytes).with_header(header("Cache-Control", "no-cache")).with_header(header("ETag", &etag));
+                }
+                let _ = req.respond(secure(r.with_header(header("Content-Type", ctype))));
+            }
+            None => respond(req, 404, "text/plain", b"not found".to_vec()),
+        },
+        _ => respond(req, 405, "text/plain", b"method not allowed".to_vec()),
+    }
+
+}
+
+const MAX_WORKERS: usize = 64;
+
+fn health_path(url: &str, base_path: &str) -> bool {
+    let url = url.strip_prefix(base_path).filter(|r| !base_path.is_empty() && (r.is_empty() || r.starts_with('/') || r.starts_with('?'))).unwrap_or(url);
+    url.split('?').next() == Some("/healthz")
+}
+
+/// Accepted sockets inherit these from the listener (Linux). A client that stops reading loses its
+/// connection after `secs` (send timeout) and dead peers are dropped by keep-alive, so neither holds a
+/// worker thread forever. No receive timeout: it would also apply to `accept` and stop the server.
+fn set_socket_timeouts(listener: &std::net::TcpListener, secs: i64) {
+    use std::os::fd::AsRawFd as _;
+    let fd = listener.as_raw_fd();
+    let tv = libc::timeval { tv_sec: secs, tv_usec: 0 };
+    let on: libc::c_int = 1;
+    let set = |level, opt, ptr: *const libc::c_void, len: usize| {
+        // SAFETY: valid fd and `ptr` points to a value of `len` bytes that lives through the call.
+        unsafe { libc::setsockopt(fd, level, opt, ptr, len as u32) };
+    };
+    set(libc::SOL_SOCKET, libc::SO_SNDTIMEO, (&raw const tv).cast(), std::mem::size_of::<libc::timeval>());
+    // Data (or a zero-window probe) unanswered for `secs` closes the connection, which also wakes a blocked write.
+    let user_timeout_ms: libc::c_int = (secs * 1000) as libc::c_int;
+    set(libc::IPPROTO_TCP, libc::TCP_USER_TIMEOUT, (&raw const user_timeout_ms).cast(), 4);
+    set(libc::SOL_SOCKET, libc::SO_KEEPALIVE, (&raw const on).cast(), 4);
+    for (opt, v) in [(libc::TCP_KEEPIDLE, 30), (libc::TCP_KEEPINTVL, 10), (libc::TCP_KEEPCNT, 3)] {
+        set(libc::IPPROTO_TCP, opt, (&raw const v).cast(), 4);
+    }
+}
+
 fn main() -> Result<()> {
     let args = parse_args()?;
     std::fs::create_dir_all(&args.scratch)?;
@@ -480,130 +648,42 @@ fn main() -> Result<()> {
     let dav_url = args.crm_dav_token_url.clone().or_else(|| args.crm_token_url.as_ref().map(|u| u.replacen("bambu-token", "dav-token", 1)));
     let dav = dav_url.zip(std::env::var("CRM_INTERNAL_SECRET").ok().filter(|s| !s.is_empty())).map(|(url, secret)| dav::Dav::new(url, secret));
     let job_result = args.crm_token_url.as_deref().and_then(crmjob::endpoint).zip(std::env::var("CRM_INTERNAL_SECRET").ok().filter(|s| !s.is_empty()));
-    let server = Server::http(format!("{}:{}", args.bind, args.port)).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let listener = std::net::TcpListener::bind(format!("{}:{}", args.bind, args.port))?;
+    set_socket_timeouts(&listener, 30);
+    let server = Server::from_listener(listener, None).map_err(|e| anyhow::anyhow!("{e}"))?;
     println!("http://{}:{}/", args.bind, args.port);
-    for mut req in server.incoming_requests() {
-        let mut url = req.url().to_owned();
-        // Behind a path-prefix proxy (with or without stripping): drop the prefix; root access still works.
-        if !args.base_path.is_empty()
-            && let Some(rest) = url.strip_prefix(&args.base_path)
-            && (rest.is_empty() || rest.starts_with('/') || rest.starts_with('?'))
-        {
-            url = if rest.starts_with('/') { rest.to_owned() } else { format!("/{rest}") };
-        }
-        if url.split('?').next() == Some("/healthz") {
+    let ctx = Arc::new(Ctx { args, engine, engine_json, defaults, profiles, slicing, cloud, dav, job_result });
+    let busy = Arc::new(AtomicUsize::new(0));
+    for req in server.incoming_requests() {
+        // /healthz never waits for anything else: answered right here, before a worker is needed.
+        if health_path(req.url(), &ctx.args.base_path) {
             respond(req, 200, "text/plain", b"ok".to_vec());
             continue;
         }
-        if args.trust_forward_auth && !authorized(&req, &args) {
-            respond(req, 403, "text/plain", b"forbidden".to_vec());
+        // One thread per request, at most MAX_WORKERS at once: a slow client or a hung upstream
+        // holds its own thread, never the accept loop.
+        if busy.fetch_add(1, Ordering::SeqCst) >= MAX_WORKERS {
+            busy.fetch_sub(1, Ordering::SeqCst);
+            respond(req, 503, "text/plain", b"server busy".to_vec());
             continue;
         }
-        if !url.starts_with("/assets/") && !url.starts_with("/pkg/") {
-            eprintln!("{} {url}", req.method());
-        }
-        match (req.method().clone(), url.split('?').next().unwrap_or("")) {
-            (Method::Get, "/api/engine") => respond(req, 200, "application/json", engine_json.clone()),
-            (Method::Get, "/api/defaults") => respond(req, 200, "application/json", defaults.clone()),
-            (Method::Get, "/profiles.tar.gz") => respond(req, 200, "application/gzip", profiles.clone()),
-            (Method::Post, "/api/slice") => {
-                if !authorized(&req, &args) {
-                    respond(req, 401, "text/plain", b"missing or wrong bearer token".to_vec());
-                    continue;
-                }
-                let mut body = Vec::new();
-                let read = req.as_reader().take(args.max_upload + 1).read_to_end(&mut body);
-                if read.is_err() || body.len() as u64 > args.max_upload {
-                    respond(req, 413, "text/plain", b"upload too large".to_vec());
-                    continue;
-                }
-                let Ok(_one_at_a_time) = slicing.try_lock() else {
-                    respond(req, 429, "text/plain", b"another slice is running".to_vec());
-                    continue;
-                };
-                let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
-                let scratch = args.scratch.join(format!("job-{nonce}"));
-                let cancel = SliceCancellation::default();
-                let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
-                let watchdog = {
-                    let (cancel, timeout) = (cancel.clone(), args.timeout);
-                    std::thread::spawn(move || {
-                        if done_rx.recv_timeout(timeout).is_err() {
-                            cancel.cancel();
-                        }
-                    })
-                };
-                let result = slicer::remote::serve_job(&engine, &body, &scratch, &cancel);
-                drop(done_tx);
-                let _ = watchdog.join();
-                match result {
-                    Ok(zip) => respond(req, 200, "application/zip", thumbs::post_process(zip, &body)),
-                    Err(e) => {
-                        let log = std::fs::read_to_string(scratch.join("slicer.log")).unwrap_or_default();
-                        let tail: String = log.lines().rev().take(40).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
-                        eprintln!("slice failed: {e:#}");
-                        let json = serde_json::json!({"error": format!("{e:#}"), "log": tail});
-                        respond(req, 422, "application/json", serde_json::to_vec(&json)?);
-                    }
-                }
-                // SLICENV_KEEP_JOBS=1 keeps the job directory (input 3mf, engine log) for debugging.
-                if std::env::var_os("SLICENV_KEEP_JOBS").is_none() {
-                    let _ = std::fs::remove_dir_all(&scratch);
-                }
-            }
-            (_, p) if p.starts_with("/api/library/") => {
-                if !authorized(&req, &args) {
-                    respond(req, 401, "text/plain", b"missing or wrong bearer token".to_vec());
-                    continue;
-                }
-                handle_library(dav.as_ref(), req, &url, args.max_upload);
-            }
-            (Method::Post, "/api/crm/job-result") => {
-                if !authorized(&req, &args) {
-                    respond(req, 401, "text/plain", b"missing or wrong bearer token".to_vec());
-                    continue;
-                }
-                handle_job_result(req, job_result.as_ref());
-            }
-            (Method::Get | Method::Put, "/api/state") => {
-                if !authorized(&req, &args) {
-                    respond(req, 401, "text/plain", b"missing or wrong bearer token".to_vec());
-                    continue;
-                }
-                handle_state(req, &args);
-            }
-            (_, p) if p.starts_with("/api/cloud/") => {
-                if !authorized(&req, &args) {
-                    respond(req, 401, "text/plain", b"missing or wrong bearer token".to_vec());
-                    continue;
-                }
-                handle_cloud(&cloud, req, &url, args.max_upload);
-            }
-            (Method::Get, _) => match static_file(&args.www, &url) {
-                Some((mut bytes, ctype, stamp)) => {
-                    let html = ctype.starts_with("text/html");
-                    let mut r = Response::from_data(Vec::new());
-                    if html {
-                        // The page names the build in a meta tag (see index.html), so every deployment gets new
-                        // script/wasm URLs; the HTML itself is never cached.
-                        let page = String::from_utf8_lossy(&bytes).replacen("<meta charset=\"utf-8\">", &format!("<meta charset=\"utf-8\"><meta name=\"slicenv-build\" content=\"{}\">", build_stamp(&args.www)), 1);
-                        bytes = page.into_bytes();
-                        r = Response::from_data(bytes).with_header(header("Cache-Control", "no-store")).with_header(header("Content-Security-Policy", CSP));
-                    } else {
-                        // Revalidated on every use; an unchanged file answers 304 with no body.
-                        let etag = format!("\"{stamp}\"");
-                        if req.headers().iter().any(|h| h.field.equiv("If-None-Match") && h.value.as_str() == etag) {
-                            let _ = req.respond(secure(Response::from_data(Vec::new()).with_status_code(304).with_header(header("ETag", &etag))));
-                            continue;
-                        }
-                        r = Response::from_data(bytes).with_header(header("Cache-Control", "no-cache")).with_header(header("ETag", &etag));
-                    }
-                    let _ = req.respond(secure(r.with_header(header("Content-Type", ctype))));
-                }
-                None => respond(req, 404, "text/plain", b"not found".to_vec()),
-            },
-            _ => respond(req, 405, "text/plain", b"method not allowed".to_vec()),
-        }
+        let (ctx, busy) = (ctx.clone(), busy.clone());
+        std::thread::spawn(move || {
+            serve(req, &ctx);
+            busy.fetch_sub(1, Ordering::SeqCst);
+        });
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::health_path;
+
+    #[test]
+    fn healthz_is_recognised_with_and_without_the_prefix() {
+        assert!(health_path("/healthz", "") && health_path("/healthz?x=1", ""));
+        assert!(health_path("/slicer/healthz", "/slicer") && health_path("/healthz", "/slicer"));
+        assert!(!health_path("/slicer/api/healthz", "/slicer") && !health_path("/", ""));
+    }
 }
